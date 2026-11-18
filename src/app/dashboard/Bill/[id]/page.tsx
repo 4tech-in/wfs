@@ -17,7 +17,8 @@ import {
   Trash2,
   Printer,
   Plus,
-  Pencil
+  Pencil,
+  Zap
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { WaterBillFormDialog } from "@/components/dashboard/bill/water-bill-form-dialog"
@@ -137,18 +138,6 @@ export default function BillDetailPage() {
   
   const { data: billData, isLoading } = useSingleDocQuery(id)
   const deleteMutation = useDeleteDocMutation()
-  const billMetadata = billData?.metadata as ElectricityBillMetadata | undefined
-  const accountSearch = String(billMetadata?.accountName || billMetadata?.accountNumber || "").trim()
-  const { data: latestElectricityData } = useDocCenterQuery({
-    documentType: "Electricity",
-    page: 1,
-    limit: 100,
-    search: accountSearch,
-    sortBy: "createdAt",
-    sortOrder: "desc",
-  }, {
-    enabled: billData?.documentType === "Electricity" && Boolean(accountSearch),
-  })
 
   if (isLoading) {
     return (
@@ -176,28 +165,15 @@ export default function BillDetailPage() {
     )
   }
 
-  const bill = {
-    ...billData,
-    metadata: (billData.metadata || {}) as WaterBillMetadata
-  } as WaterBillRecord
-
-  const meta = bill.metadata
   const isElectricity = billData.documentType === "Electricity"
-  const latestElectricityBill = latestElectricityData?.data
-    .filter((candidate) => {
-      const candidateMeta = candidate.metadata as ElectricityBillMetadata | undefined
-      if (billMetadata?.accountNumber) {
-        return String(candidateMeta?.accountNumber || "").trim() === String(billMetadata.accountNumber).trim()
-      }
-      return String(candidateMeta?.accountName || "").trim().toLocaleLowerCase()
-        === String(billMetadata?.accountName || "").trim().toLocaleLowerCase()
-    })
-    .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())[0]
-  const latestElectricityMeta = (latestElectricityBill?.metadata || meta) as ElectricityBillMetadata
-  const latestElectricityCreatedAt = latestElectricityBill?.createdAt || bill.createdAt
-  const actualUnitPrice = calculateElectricityUnitPrice(latestElectricityMeta)
-  const isPaid = safeParse(meta?.paidAmount) >= safeParse(meta?.totalAmount)
-  const isAnyAvg = String(meta?.isFromAverage) === "true" || String(meta?.isToAverage) === "true"
+  const bill = billData
+  const meta = (billData.metadata || {}) as ElectricityBillMetadata & WaterBillMetadata
+  const actualUnitPrice = calculateElectricityUnitPrice(meta) || Number(meta?.paidUnitRate || 0)
+  const paidNum = safeParse(meta?.paidAmount)
+  const totalNum = safeParse(meta?.totalAmount)
+  const isPaid = paidNum >= totalNum && totalNum > 0
+  const isPartial = paidNum > 0 && paidNum < totalNum
+  const isAnyAvg = !isElectricity && (String(meta?.isFromAverage) === "true" || String(meta?.isToAverage) === "true")
 
   const handleDelete = async () => {
     if (confirm("Are you sure you want to delete this bill record?")) {
@@ -293,19 +269,27 @@ export default function BillDetailPage() {
           
           <div className="relative z-10 flex flex-col md:flex-row md:items-end justify-between gap-8">
             <div className="flex items-start gap-6">
-              <div className="h-20 w-20 rounded-[2rem] bg-blue-600 flex items-center justify-center text-white shadow-2xl shadow-blue-500/40 border border-blue-400/20">
-                <Droplets className="h-10 w-10" />
-              </div>
+              {isElectricity ? (
+                <div className="h-20 w-20 rounded-[2rem] bg-yellow-500/20 flex items-center justify-center text-yellow-400 shadow-2xl shadow-yellow-500/20 border border-yellow-400/30">
+                  <Zap className="h-10 w-10" />
+                </div>
+              ) : (
+                <div className="h-20 w-20 rounded-[2rem] bg-blue-600 flex items-center justify-center text-white shadow-2xl shadow-blue-500/40 border border-blue-400/20">
+                  <Droplets className="h-10 w-10" />
+                </div>
+              )}
               <div className="space-y-2">
                 <div className="flex items-center gap-3">
-                   <h1 className="text-3xl md:text-4xl font-black text-white tracking-tight leading-tight">{bill.title}</h1>
+                   <h1 className="text-3xl md:text-4xl font-black text-white tracking-tight leading-tight">{billData.title}</h1>
                    <div className={cn(
                       "px-4 py-1 rounded-xl text-[10px] font-black uppercase tracking-widest border",
                       isPaid 
                         ? "bg-emerald-500/20 text-emerald-400 border-emerald-500/20" 
+                        : isPartial
+                        ? "bg-amber-500/20 text-amber-400 border-amber-500/20"
                         : "bg-rose-500/20 text-rose-400 border-rose-500/20"
                     )}>
-                      {isPaid ? "PAID" : "PENDING"}
+                      {isPaid ? "PAID" : isPartial ? "PARTIAL" : "UNPAID"}
                     </div>
                 </div>
                 <div className="flex flex-wrap items-center gap-4">
@@ -315,7 +299,9 @@ export default function BillDetailPage() {
                   </div>
                   <div className="h-1.5 w-1.5 rounded-full bg-slate-700" />
                   <div className="flex items-center gap-2 text-blue-400">
-                    <span className="text-xs font-black uppercase tracking-widest opacity-60">Connection ID</span>
+                    <span className="text-xs font-black uppercase tracking-widest opacity-60">
+                      {isElectricity ? "Account No" : "Connection ID"}
+                    </span>
                     <span className="text-xs font-black tracking-widest">{meta?.accountNumber || "N/A"}</span>
                   </div>
                 </div>
@@ -335,8 +321,8 @@ export default function BillDetailPage() {
           {/* Summary Row */}
           <div className="grid grid-cols-1 md:grid-cols-4 gap-6">
             <StatCard label="Bill Amount" value={meta?.totalAmount} prefix="₹" highlight="blue" />
-            <StatCard label="Amount Paid" value={meta?.paidAmount} prefix="₹" highlight={isPaid ? "green" : "blue"} />
-            <StatCard label="Pending Balance" value={String(safeParse(meta?.totalAmount) - safeParse(meta?.paidAmount))} prefix="₹" highlight={isPaid ? undefined : "amber"} />
+            <StatCard label="Amount Paid" value={meta?.paidAmount} prefix="₹" highlight={isPaid ? "green" : isPartial ? "amber" : "blue"} />
+            <StatCard label="Pending Balance" value={String(Math.max(0, safeParse(meta?.totalAmount) - safeParse(meta?.paidAmount)))} prefix="₹" highlight={isPaid ? undefined : "amber"} />
             <StatCard label="Unit Price Actual" value={actualUnitPrice.toFixed(2)} prefix="₹" highlight="amber" />
           </div>
 
@@ -363,16 +349,16 @@ export default function BillDetailPage() {
                 <div className="flex items-center gap-2 pb-3 border-b border-slate-100">
                   <Building2 className="h-4 w-4 text-blue-500" />
                   <h3 className="text-xs font-black uppercase tracking-widest text-slate-800">
-                    {isElectricity ? "Latest Bill Details" : "Connection Details"}
+                    {isElectricity ? "Account & Period" : "Connection Details"}
                   </h3>
                 </div>
                 <div className="grid grid-cols-2 gap-y-8 gap-x-12">
                   {isElectricity ? (
                     <>
-                      <InfoBlock label="Account Holder" value={latestElectricityMeta.accountName} />
-                      <InfoBlock label="Account No" value={latestElectricityMeta.accountNumber} highlight="blue" />
-                      <InfoBlock label="Bill Duration" value={latestElectricityMeta.months ? `${latestElectricityMeta.months} Months` : "—"} />
-                      <InfoBlock label="Last Entered" value={formatDate(latestElectricityCreatedAt)} />
+                      <InfoBlock label="Account Holder" value={meta?.accountName} />
+                      <InfoBlock label="Account No" value={meta?.accountNumber} highlight="blue" />
+                      <InfoBlock label="Bill Duration" value={meta?.months ? `${meta.months} Months` : "—"} />
+                      <InfoBlock label="Bill Period" value={meta?.billFrom || meta?.billTo ? `${formatDate(meta?.billFrom)} - ${formatDate(meta?.billTo)}` : "—"} />
                     </>
                   ) : (
                     <>
@@ -396,11 +382,11 @@ export default function BillDetailPage() {
                 <div className="grid grid-cols-2 gap-y-8 gap-x-12">
                   {isElectricity ? (
                     <>
-                      <InfoBlock label="Units (kWh)" value={latestElectricityMeta.unitKwh} highlight="blue" />
-                      <InfoBlock label="Units (kVAh)" value={latestElectricityMeta.unitKvah} highlight="amber" />
+                      <InfoBlock label="Units (kWh)" value={meta?.unitKwh} highlight="blue" />
+                      <InfoBlock label="Units (kVAh)" value={meta?.unitKvah} highlight="amber" />
                       <InfoBlock
-                        label="Power Factor"
-                        value={latestElectricityMeta.kwhKvahRatio ? `${latestElectricityMeta.kwhKvahRatio}%` : "—"}
+                        label="Ratio (Power Factor)"
+                        value={meta?.kwhKvahRatio ? `${meta.kwhKvahRatio}%` : "—"}
                       />
                       <InfoBlock label="Unit Price Actual" value={formatCurrency(actualUnitPrice)} />
                     </>
@@ -424,10 +410,10 @@ export default function BillDetailPage() {
                 <div className="grid grid-cols-2 gap-y-8 gap-x-12">
                   {isElectricity ? (
                     <>
-                      <InfoBlock label="Service Start" value={formatDate(latestElectricityMeta.billFrom)} />
-                      <InfoBlock label="Service End" value={formatDate(latestElectricityMeta.billTo)} />
-                      <InfoBlock label="Due Date" value={formatDate(latestElectricityMeta.dueDate)} highlight="red" />
-                      <InfoBlock label="Amount Paid" value={formatCurrency(latestElectricityMeta.paidAmount)} highlight="blue" />
+                      <InfoBlock label="Bill From" value={formatDate(meta?.billFrom)} />
+                      <InfoBlock label="Bill To" value={formatDate(meta?.billTo)} />
+                      <InfoBlock label="Due Date" value={formatDate(meta?.dueDate)} highlight="red" />
+                      <InfoBlock label="Amount Paid" value={formatCurrency(meta?.paidAmount)} highlight="green" />
                     </>
                   ) : (
                     <>
@@ -447,6 +433,21 @@ export default function BillDetailPage() {
                   )}
                 </div>
               </div>
+
+              {/* ACD Details (Electricity only) */}
+              {isElectricity && (
+                <div className="space-y-6">
+                  <div className="flex items-center gap-2 pb-3 border-b border-slate-100">
+                    <CreditCard className="h-4 w-4 text-amber-500" />
+                    <h3 className="text-xs font-black uppercase tracking-widest text-slate-800">ACD & Security</h3>
+                  </div>
+                  <div className="grid grid-cols-3 gap-y-8 gap-x-6">
+                    <InfoBlock label="ACD Int" value={formatCurrency(meta?.acdInt)} />
+                    <InfoBlock label="ACD" value={formatCurrency(meta?.acd)} />
+                    <InfoBlock label="Last ACD" value={formatCurrency(meta?.lastAcd)} />
+                  </div>
+                </div>
+              )}
             </div>
 
             {/* Right Column: Financials */}
@@ -461,7 +462,21 @@ export default function BillDetailPage() {
                   </h3>
                 </div>
 
-                {!isElectricity && (
+                {isElectricity ? (
+                  <div className="space-y-3 mb-10">
+                    <DetailRowSmall label="Unit Price Actual" value={formatCurrency(actualUnitPrice)} />
+                    <DetailRowSmall label="ACD Interest" value={formatCurrency(meta?.acdInt)} />
+                    <DetailRowSmall label="ACD" value={formatCurrency(meta?.acd)} />
+                    <DetailRowSmall label="Last ACD" value={formatCurrency(meta?.lastAcd)} />
+                    <DetailRowSmall label="Total Bill Amount" value={formatCurrency(meta?.totalAmount)} />
+                    <DetailRowSmall label="Actual Paid" value={formatCurrency(meta?.paidAmount)} />
+                    <DetailRowSmall
+                      label="Pending Balance"
+                      value={formatCurrency(Math.max(0, safeParse(meta?.totalAmount) - safeParse(meta?.paidAmount)))}
+                    />
+                    <DetailRowSmall label="Due Date" value={formatDate(meta?.dueDate)} />
+                  </div>
+                ) : (
                   <>
                     <div className="space-y-2 mb-10">
                       <DetailRowSmall label="Water Consumption Charges" value={formatCurrency(meta?.currentWaterCharges)} />
@@ -487,9 +502,11 @@ export default function BillDetailPage() {
                   </>
                 )}
 
-                <div className={cn("flex items-center justify-between", !isElectricity && "pt-8 border-t border-slate-200")}>
+                <div className="pt-8 border-t border-slate-200 flex items-center justify-between">
                   <div className="flex flex-col">
-                    <span className="text-[10px] font-black uppercase tracking-widest text-slate-400 mb-1">Final Payable</span>
+                    <span className="text-[10px] font-black uppercase tracking-widest text-slate-400 mb-1">
+                      {isElectricity ? "Total Amount" : "Final Payable"}
+                    </span>
                     <span className="text-3xl font-black text-slate-900">{formatCurrency(meta?.totalAmount)}</span>
                   </div>
                   <div className="flex flex-col items-end">
@@ -497,7 +514,7 @@ export default function BillDetailPage() {
                       {isElectricity ? "Due Date" : "Paid on Date"}
                     </span>
                     <span className="text-sm font-bold text-slate-600">
-                      {formatDate(isElectricity ? latestElectricityMeta.dueDate : meta?.paidOn)}
+                      {formatDate(isElectricity ? meta?.dueDate : meta?.paidOn)}
                     </span>
                   </div>
                 </div>

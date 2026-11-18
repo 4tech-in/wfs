@@ -133,10 +133,10 @@ export function ElectricityBillTable({
               Account No
             </TableHead>
             <TableHead className="text-[10px] font-black uppercase tracking-widest text-slate-400 border-r border-slate-100">
-              Bill Date
-            </TableHead>
-            <TableHead className="text-[10px] font-black uppercase tracking-widest text-slate-400 border-r border-slate-100">
               Bill Period
+            </TableHead>
+            <TableHead className="text-[10px] font-black uppercase tracking-widest text-slate-400 text-center border-r border-slate-100">
+              Months
             </TableHead>
             <TableHead className="text-[10px] font-black uppercase tracking-widest text-slate-400 text-center border-r border-slate-100">
               kWh
@@ -145,28 +145,19 @@ export function ElectricityBillTable({
               kVAh
             </TableHead>
             <TableHead className="text-[10px] font-black uppercase tracking-widest text-slate-400 text-right border-r border-slate-100">
-              Consum.
+              Ratio (%)
             </TableHead>
             <TableHead className="text-[10px] font-black uppercase tracking-widest text-slate-400 text-right border-r border-slate-100">
-              Fix Chg
+              ACD Int
             </TableHead>
             <TableHead className="text-[10px] font-black uppercase tracking-widest text-slate-400 text-right border-r border-slate-100">
-              FPPCA
+              ACD
             </TableHead>
             <TableHead className="text-[10px] font-black uppercase tracking-widest text-slate-400 text-right border-r border-slate-100">
-              ED
+              Last ACD
             </TableHead>
             <TableHead className="text-[10px] font-black uppercase tracking-widest text-slate-400 text-right border-r border-slate-100">
-              kWh/kVAh Ratio (Power Factor)
-            </TableHead>
-            <TableHead className="text-[10px] font-black uppercase tracking-widest text-slate-400 text-right border-r border-slate-100">
-              MC Tax
-            </TableHead>
-            <TableHead className="text-[10px] font-black uppercase tracking-widest text-slate-400 text-right border-r border-slate-100">
-              Arrears
-            </TableHead>
-            <TableHead className="text-[10px] font-black uppercase tracking-widest text-slate-400 text-right border-r border-slate-100">
-              Unit Price Actual
+              Unit Price
             </TableHead>
             <TableHead className="text-[10px] font-black uppercase tracking-widest text-slate-400 text-right border-r border-slate-100">
               Total
@@ -228,11 +219,11 @@ export function ElectricityBillTable({
                   </TableCell>
 
                   <TableCell className="py-4 font-bold text-slate-600 text-[13px] border-r border-slate-100">
-                    {formatDate(meta?.billDate)}
+                    {meta?.billFrom || meta?.billTo ? `${formatDate(meta?.billFrom)} - ${formatDate(meta?.billTo)}` : "—"}
                   </TableCell>
 
-                  <TableCell className="py-4 font-bold text-slate-600 text-[13px] border-r border-slate-100">
-                    {formatDate(meta?.billFrom)} - {formatDate(meta?.billTo)}
+                  <TableCell className="py-4 font-bold text-slate-600 text-[13px] text-center border-r border-slate-100">
+                    {meta?.months || "—"}
                   </TableCell>
 
                   <TableCell className="py-4 text-center border-r border-slate-100">
@@ -248,35 +239,23 @@ export function ElectricityBillTable({
                   </TableCell>
 
                   <TableCell className="py-4 font-bold text-slate-600 text-[13px] text-right border-r border-slate-100">
-                    {formatCurrency(meta?.consumptionCharges)}
-                  </TableCell>
-
-                  <TableCell className="py-4 font-bold text-slate-600 text-[13px] text-right border-r border-slate-100">
-                    {formatCurrency(meta?.fixedCharges)}
-                  </TableCell>
-
-                  <TableCell className="py-4 font-bold text-slate-600 text-[13px] text-right border-r border-slate-100">
-                    {formatCurrency(meta?.fppca)}
-                  </TableCell>
-
-                  <TableCell className="py-4 font-bold text-slate-600 text-[13px] text-right border-r border-slate-100">
-                    {formatCurrency(meta?.ed)}
-                  </TableCell>
-
-                  <TableCell className="py-4 font-bold text-slate-600 text-[13px] text-right border-r border-slate-100">
                     {meta?.kwhKvahRatio ? `${meta.kwhKvahRatio}%` : "—"}
                   </TableCell>
 
                   <TableCell className="py-4 font-bold text-slate-600 text-[13px] text-right border-r border-slate-100">
-                    {formatCurrency(meta?.mcTax)}
-                  </TableCell>
-
-                  <TableCell className="py-4 font-bold text-slate-600 text-[13px] text-right border-r border-slate-100 text-rose-600">
-                    {formatCurrency(meta?.arrears)}
+                    {formatCurrency(meta?.acdInt)}
                   </TableCell>
 
                   <TableCell className="py-4 font-bold text-slate-600 text-[13px] text-right border-r border-slate-100">
-                    {formatCurrency(calculateElectricityUnitPrice(meta))}
+                    {formatCurrency(meta?.acd)}
+                  </TableCell>
+
+                  <TableCell className="py-4 font-bold text-slate-600 text-[13px] text-right border-r border-slate-100">
+                    {formatCurrency(meta?.lastAcd)}
+                  </TableCell>
+
+                  <TableCell className="py-4 font-bold text-slate-600 text-[13px] text-right border-r border-slate-100">
+                    {formatCurrency(calculateElectricityUnitPrice(meta) || meta?.paidUnitRate)}
                   </TableCell>
 
                   <TableCell className="py-4 font-black text-[14px] text-slate-900 text-right border-r border-slate-100">
@@ -348,7 +327,7 @@ export function ElectricityBillTable({
 
                 {isExpanded && (
                   <TableRow className="bg-slate-50/50">
-                    <TableCell colSpan={21} className="px-12 py-8">
+                    <TableCell colSpan={18} className="px-12 py-8">
                       <div className="flex flex-wrap gap-8 items-start">
                          {bill.files && bill.files.length > 0 && (
                            <div className="flex-1">

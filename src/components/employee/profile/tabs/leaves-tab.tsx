@@ -4,7 +4,8 @@ import React, { useState, useMemo } from "react";
 import { 
   format, 
   setMonth,
-  setYear
+  setYear,
+  subMonths
 } from "date-fns";
 import { 
   ChevronDown, 
@@ -44,12 +45,14 @@ const statusConfig = {
 
 export function LeavesTab({ employeeId }: LeavesTabProps) {
   const [currentDate, setCurrentDate] = useState(new Date());
+  const [monthsCount, setMonthsCount] = useState<1 | 2>(1);
 
   const monthStr = (currentDate.getMonth() + 1).toString().padStart(2, '0');
   const yearStr = currentDate.getFullYear().toString();
 
-  const { data: leavesData, isLoading } = useEmployeeLeavesQuery(employeeId, monthStr, yearStr);
+  const { data: leavesData, isLoading } = useEmployeeLeavesQuery(employeeId, monthStr, yearStr, monthsCount);
   const leaves = leavesData?.data || [];
+  const startMonthDate = subMonths(currentDate, 1);
 
   const handleMonthChange = (monthIdx: number) => {
     setCurrentDate(setMonth(currentDate, monthIdx));
@@ -74,7 +77,15 @@ export function LeavesTab({ employeeId }: LeavesTabProps) {
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-6 bg-white p-6 rounded-2xl border shadow-sm">
         <div className="flex items-center gap-6">
           <div className="flex flex-col">
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              {monthsCount === 2 && (
+                <>
+                  <span className="text-2xl font-bold text-slate-700 tracking-tight">
+                    {format(startMonthDate, "MMMM yyyy")}
+                  </span>
+                  <span className="text-xl font-bold text-slate-300">—</span>
+                </>
+              )}
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
                   <button className="text-2xl font-bold text-slate-900 tracking-tight hover:text-[#2eb88a] transition-colors flex items-center gap-1 group outline-none">
@@ -107,13 +118,39 @@ export function LeavesTab({ employeeId }: LeavesTabProps) {
                 </DropdownMenuContent>
               </DropdownMenu>
             </div>
-            <p className="text-xs font-bold text-slate-400 uppercase tracking-widest mt-1">Leave History</p>
+            <p className="text-xs font-bold text-slate-400 uppercase tracking-widest mt-1">
+              {monthsCount === 2 ? "2-Month Leave History" : "Leave History"}
+            </p>
           </div>
         </div>
 
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl">
+            <button
+              type="button"
+              onClick={() => setMonthsCount(1)}
+              className={cn(
+                "px-3 py-1.5 rounded-lg text-xs font-bold transition-all",
+                monthsCount === 1 ? "bg-white text-slate-900 shadow-sm" : "text-slate-500 hover:text-slate-700"
+              )}
+            >
+              1 Month
+            </button>
+            <button
+              type="button"
+              onClick={() => setMonthsCount(2)}
+              className={cn(
+                "px-3 py-1.5 rounded-lg text-xs font-bold transition-all",
+                monthsCount === 2 ? "bg-white text-slate-900 shadow-sm" : "text-slate-500 hover:text-slate-700"
+              )}
+            >
+              2 Months
+            </button>
+          </div>
           <div className="flex items-center gap-2 bg-emerald-50 px-3 py-1.5 rounded-xl border border-emerald-100">
-            <span className="text-[11px] font-bold text-emerald-600 uppercase tracking-tight">Monthly Leaves:</span>
+            <span className="text-[11px] font-bold text-emerald-600 uppercase tracking-tight">
+              {monthsCount === 2 ? "2-Month Leaves:" : "Monthly Leaves:"}
+            </span>
             <span className="text-sm font-black text-emerald-700">{leaves.length}</span>
           </div>
         </div>
@@ -186,7 +223,7 @@ export function LeavesTab({ employeeId }: LeavesTabProps) {
             </div>
             <h3 className="text-lg font-bold text-slate-900 font-heading">No Leave Records</h3>
             <p className="text-slate-400 text-sm font-medium mt-1">
-              No leave applications found for {months[currentDate.getMonth()]} {currentDate.getFullYear()}.
+              No leave applications found for {monthsCount === 2 ? `${months[startMonthDate.getMonth()]} ${startMonthDate.getFullYear()} – ` : ""}{months[currentDate.getMonth()]} {currentDate.getFullYear()}.
             </p>
           </div>
         )}

@@ -62,13 +62,20 @@ export function useAttendanceDashboardCountQuery(
 }
 
 /**
- * Hook to fetch monthly attendance for a specific user
+ * Hook to fetch monthly / multi-month / date-range attendance for a specific user
  */
-export function useMonthlyAttendanceQuery(userId: string, month: string, year: string) {
+export function useMonthlyAttendanceQuery(
+  userId: string,
+  month: string,
+  year: string,
+  months: number = 1,
+  startDate?: string,
+  endDate?: string
+) {
   return useQuery({
-    queryKey: [...QUERY_KEYS.attendance.list(), 'monthly', { userId, month, year }],
-    queryFn: () => attendanceService.getMonthlyAttendance(userId, month, year),
-    enabled: !!userId && !!month && !!year,
+    queryKey: [...QUERY_KEYS.attendance.list(), 'monthly', { userId, month, year, months, startDate, endDate }],
+    queryFn: () => attendanceService.getMonthlyAttendance(userId, month, year, months, startDate, endDate),
+    enabled: !!userId && ((!!month && !!year) || (!!startDate && !!endDate)),
   });
 }
 

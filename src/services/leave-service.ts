@@ -23,12 +23,21 @@ export const leaveService = {
   },
 
   /**
-   * Get leaves for a specific user filtered by month and year
+   * Get leaves for a specific user filtered by month/year, multi-month count, or explicit date range
    */
-  getByUser: async (userId: string, month: string, year: string): Promise<LeaveListResponse> => {
+  getByUser: async (
+    userId: string,
+    month: string,
+    year: string,
+    months: number = 1,
+    startDate?: string,
+    endDate?: string
+  ): Promise<LeaveListResponse> => {
     try {
       return await apiClient.get('/leave/by-user', {
-        params: { userId, month, year }
+        params: startDate && endDate
+          ? { userId, startDate, endDate }
+          : { userId, month, year, months }
       });
     } catch (error: unknown) {
       toast.error('Failed to fetch employee leaves');

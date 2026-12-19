@@ -21,12 +21,21 @@ export const attendanceService = {
   },
 
   /**
-   * Get attendance for a specific user filtered by month and year
+   * Get attendance for a specific user filtered by month/year (with optional multi-month count or explicit date range)
    */
-  getMonthlyAttendance: async (userId: string, month: string, year: string): Promise<AttendanceResponse> => {
+  getMonthlyAttendance: async (
+    userId: string,
+    month: string,
+    year: string,
+    months: number = 1,
+    startDate?: string,
+    endDate?: string
+  ): Promise<AttendanceResponse> => {
     try {
       return await apiClient.get<void, AttendanceResponse>('/attendance', {
-        params: { userId, month, year, limit: 100 } // Fetch more to cover a month
+        params: startDate && endDate
+          ? { userId, startDate, endDate, limit: 500 }
+          : { userId, month, year, months, limit: 500 }
       });
     } catch (error: unknown) {
       toast.error('Failed to fetch monthly attendance');

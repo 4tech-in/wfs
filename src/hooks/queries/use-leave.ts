@@ -20,13 +20,20 @@ export function useCreateLeaveMutation() {
 }
 
 /**
- * Hook to fetch leaves for a specific employee
+ * Hook to fetch leaves for a specific employee (supports multi-month & explicit range)
  */
-export function useEmployeeLeavesQuery(userId: string, month: string, year: string) {
+export function useEmployeeLeavesQuery(
+  userId: string,
+  month: string,
+  year: string,
+  months: number = 1,
+  startDate?: string,
+  endDate?: string
+) {
   return useQuery({
-    queryKey: [...QUERY_KEYS.leaves.all, 'user', userId, { month, year }],
-    queryFn: () => leaveService.getByUser(userId, month, year),
-    enabled: !!userId && !!month && !!year,
+    queryKey: [...QUERY_KEYS.leaves.all, 'user', userId, { month, year, months, startDate, endDate }],
+    queryFn: () => leaveService.getByUser(userId, month, year, months, startDate, endDate),
+    enabled: !!userId && ((!!month && !!year) || (!!startDate && !!endDate)),
   });
 }
 

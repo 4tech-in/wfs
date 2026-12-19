@@ -1,39 +1,47 @@
 "use client";
 
 import React, { useState, useMemo } from "react";
-import { 
-  format, 
-  startOfMonth, 
-  endOfMonth, 
-  startOfWeek, 
-  endOfWeek, 
-  eachDayOfInterval, 
-  isSameMonth, 
-  isSameDay, 
-  addMonths, 
+import {
+  format,
+  startOfMonth,
+  endOfMonth,
+  startOfWeek,
+  endOfWeek,
+  eachDayOfInterval,
+  isSameMonth,
+  isSameDay,
+  addMonths,
   subMonths,
   setMonth,
   setYear,
   isWithinInterval,
   startOfDay,
-  endOfDay
+  endOfDay,
+  eachMonthOfInterval,
 } from "date-fns";
-import { 
-  ChevronLeft, 
-  ChevronRight, 
-  Clock, 
-  AlertCircle, 
-  CheckCircle2, 
-  XCircle, 
+import {
+  ChevronLeft,
+  ChevronRight,
+  Clock,
+  AlertCircle,
+  CheckCircle2,
+  XCircle,
   Info,
-  ChevronDown
+  ChevronDown,
+  Calendar as CalendarIcon,
+  CalendarDays,
+  FileText,
+  ArrowUpRight,
 } from "lucide-react";
-import { useMonthlyAttendanceQuery } from "@/hooks/queries/use-attendance"
-import { useEmployeeLeavesQuery } from "@/hooks/queries/use-leave"
+import { useMonthlyAttendanceQuery } from "@/hooks/queries/use-attendance";
+import { useEmployeeLeavesQuery } from "@/hooks/queries/use-leave";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Calendar } from "@/components/ui/calendar";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { cn } from "@/lib/utils";
 import { Attendance, AttendanceStatus } from "@/types/attendance";
+import { Leave } from "@/types/leave";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -51,82 +59,164 @@ interface AttendanceTabProps {
   onLeaveClick?: () => void;
 }
 
+type ViewMode = "1-month" | "2-months" | "custom";
+
 const formatTimeTo12Hr = (timeStr: string | null | undefined) => {
   if (!timeStr) return "—";
   try {
     let hours = 0;
     let minutes = 0;
 
-    if (timeStr.includes('T')) {
-      const timePart = timeStr.split('T')[1];
-      const parts = timePart.split(':');
+    if (timeStr.includes("T")) {
+      const timePart = timeStr.split("T")[1];
+      const parts = timePart.split(":");
       hours = parseInt(parts[0], 10);
       minutes = parseInt(parts[1], 10);
-    } else if (timeStr.includes(':')) {
-      const parts = timeStr.split(':');
+    } else if (timeStr.includes(":")) {
+      const parts = timeStr.split(":");
       hours = parseInt(parts[0], 10);
       minutes = parseInt(parts[1], 10);
     } else {
       return timeStr;
     }
 
-    const ampm = hours >= 12 ? 'PM' : 'AM';
+    const ampm = hours >= 12 ? "PM" : "AM";
     const displayHours = hours % 12 || 12;
-    const displayMinutes = minutes.toString().padStart(2, '0');
-    return `${displayHours.toString().padStart(2, '0')}:${displayMinutes} ${ampm}`;
+    const displayMinutes = minutes.toString().padStart(2, "0");
+    return `${displayHours.toString().padStart(2, "0")}:${displayMinutes} ${ampm}`;
   } catch {
     return "—";
   }
 };
 
+const getUtcDateKey = (dateStr: string): string => {
+  if (!dateStr) return "";
+  const dt = new Date(dateStr);
+  if (Number.isNaN(dt.getTime())) return dateStr.split("T")[0];
+  // Handle both UTC midnight (YYYY-MM-DDT00:00:00Z) and IST midnight (T18:30:00Z)
+  const adjusted =
+    dt.getUTCHours() >= 18 ? new Date(dt.getTime() + 6 * 60 * 60 * 1000) : dt;
+  const y = adjusted.getUTCFullYear();
+  const m = String(adjusted.getUTCMonth() + 1).padStart(2, "0");
+  const d = String(adjusted.getUTCDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+};
+
+const parseUtcDateToLocal = (dateStr: string): Date => {
+  const key = getUtcDateKey(dateStr);
+  const [y, m, d] = key.split("-").map(Number);
+  if (y && m && d) return new Date(y, m - 1, d);
+  return new Date(dateStr);
+};
+
 const statusColors: Record<AttendanceStatus, string> = {
-  "Present": "bg-emerald-50 text-emerald-600 border-emerald-100",
-  "Absent": "bg-rose-50 text-rose-600 border-rose-100",
-  "Late": "bg-amber-50 text-amber-600 border-amber-100",
+  Present: "bg-emerald-50 text-emerald-600 border-emerald-100",
+  Absent: "bg-rose-50 text-rose-600 border-rose-100",
+  Late: "bg-amber-50 text-amber-600 border-amber-100",
   "Half-Day": "bg-orange-50 text-orange-600 border-orange-100",
   "On Leave": "bg-blue-50 text-blue-600 border-blue-100",
-  "WeeklyOff": "bg-slate-50 text-slate-600 border-slate-200",
-  "Holiday": "bg-violet-50 text-violet-600 border-violet-100",
+  WeeklyOff: "bg-slate-50 text-slate-600 border-slate-200",
+  Holiday: "bg-violet-50 text-violet-600 border-violet-100",
 };
 
 const statusIcons: Record<AttendanceStatus, React.ElementType> = {
-  "Present": CheckCircle2,
-  "Absent": XCircle,
-  "Late": Clock,
+  Present: CheckCircle2,
+  Absent: XCircle,
+  Late: Clock,
   "Half-Day": AlertCircle,
   "On Leave": Info,
-  "WeeklyOff": Info,
-  "Holiday": Info,
+  WeeklyOff: Info,
+  Holiday: Info,
 };
 
-const months = [
-  "January", "February", "March", "April", "May", "June",
-  "July", "August", "September", "October", "November", "December"
+const monthsList = [
+  "January",
+  "February",
+  "March",
+  "April",
+  "May",
+  "June",
+  "July",
+  "August",
+  "September",
+  "October",
+  "November",
+  "December",
 ];
 
 export function AttendanceTab({ employeeId, onLeaveClick }: AttendanceTabProps) {
+  const [viewMode, setViewMode] = useState<ViewMode>("1-month");
   const [currentDate, setCurrentDate] = useState(new Date());
+  const [customFrom, setCustomFrom] = useState<Date>(() =>
+    startOfMonth(subMonths(new Date(), 1))
+  );
+  const [customTo, setCustomTo] = useState<Date>(() => endOfMonth(new Date()));
 
-  const monthStr = (currentDate.getMonth() + 1).toString().padStart(2, '0');
+  const monthStr = (currentDate.getMonth() + 1).toString().padStart(2, "0");
   const yearStr = currentDate.getFullYear().toString();
+  const monthsCount = viewMode === "2-months" ? 2 : 1;
 
-  const { data: attendanceData, isLoading: isAttendanceLoading } = useMonthlyAttendanceQuery(employeeId, monthStr, yearStr);
-  const { data: leavesData, isLoading: isLeavesLoading } = useEmployeeLeavesQuery(employeeId, monthStr, yearStr);
+  const customFromStr =
+    viewMode === "custom" ? format(customFrom, "yyyy-MM-dd") : undefined;
+  const customToStr =
+    viewMode === "custom" ? format(customTo, "yyyy-MM-dd") : undefined;
+
+  const { data: attendanceData, isLoading: isAttendanceLoading } =
+    useMonthlyAttendanceQuery(
+      employeeId,
+      monthStr,
+      yearStr,
+      monthsCount,
+      customFromStr,
+      customToStr
+    );
+
+  const { data: leavesData, isLoading: isLeavesLoading } =
+    useEmployeeLeavesQuery(
+      employeeId,
+      monthStr,
+      yearStr,
+      monthsCount,
+      customFromStr,
+      customToStr
+    );
 
   const isLoading = isAttendanceLoading || isLeavesLoading;
 
-  const monthStart = startOfMonth(currentDate);
-  const monthEnd = endOfMonth(monthStart);
-  const startDate = startOfWeek(monthStart);
-  const endDate = endOfWeek(monthEnd);
+  const activeRange = useMemo(() => {
+    if (viewMode === "custom") {
+      const start = customFrom <= customTo ? startOfDay(customFrom) : startOfDay(customTo);
+      const end = customFrom <= customTo ? endOfDay(customTo) : endOfDay(customFrom);
+      return { start, end };
+    }
+    if (viewMode === "2-months") {
+      const start = startOfMonth(subMonths(currentDate, 1));
+      const end = endOfMonth(currentDate);
+      return { start, end };
+    }
+    return {
+      start: startOfMonth(currentDate),
+      end: endOfMonth(currentDate),
+    };
+  }, [viewMode, currentDate, customFrom, customTo]);
 
-  const calendarDays = useMemo(() => {
-    return eachDayOfInterval({ start: startDate, end: endDate });
-  }, [startDate, endDate]);
+  const displayMonths = useMemo(() => {
+    return eachMonthOfInterval({
+      start: startOfMonth(activeRange.start),
+      end: startOfMonth(activeRange.end),
+    });
+  }, [activeRange]);
 
-  const nextMonth = () => setCurrentDate(addMonths(currentDate, 1));
-  const prevMonth = () => setCurrentDate(subMonths(currentDate, 1));
-  const goToToday = () => setCurrentDate(new Date());
+  const nextPeriod = () => setCurrentDate(addMonths(currentDate, 1));
+  const prevPeriod = () => setCurrentDate(subMonths(currentDate, 1));
+  const goToToday = () => {
+    const now = new Date();
+    setCurrentDate(now);
+    if (viewMode === "custom") {
+      setCustomFrom(startOfMonth(subMonths(now, 1)));
+      setCustomTo(endOfMonth(now));
+    }
+  };
 
   const handleMonthChange = (monthIdx: number) => {
     setCurrentDate(setMonth(currentDate, monthIdx));
@@ -147,14 +237,37 @@ export function AttendanceTab({ employeeId, onLeaveClick }: AttendanceTabProps) 
 
   const attendanceMap = useMemo(() => {
     const map: Record<string, Attendance> = {};
-    attendanceData?.data.forEach(item => {
-      const dateKey = format(new Date(item.date), "yyyy-MM-dd");
-      map[dateKey] = item;
+    attendanceData?.data?.forEach((item) => {
+      const dateKey = getUtcDateKey(item.date);
+      if (dateKey) map[dateKey] = item;
     });
     return map;
   }, [attendanceData]);
 
-  const leaves = leavesData?.data || [];
+  const leaves = useMemo<Leave[]>(() => {
+    if (leavesData?.data) return leavesData.data;
+    if (attendanceData?.leaves) return attendanceData.leaves;
+    return [];
+  }, [leavesData, attendanceData]);
+
+  const getActiveLeaveForDay = React.useCallback(
+    (day: Date): Leave | undefined => {
+      const dayStart = startOfDay(day);
+      // Prefer Approved over Pending if overlapping
+      const matching = leaves.filter(
+        (leave) =>
+          leave.status !== "Rejected" &&
+          isWithinInterval(dayStart, {
+            start: startOfDay(parseUtcDateToLocal(leave.fromDate)),
+            end: endOfDay(parseUtcDateToLocal(leave.toDate)),
+          })
+      );
+      return (
+        matching.find((l) => l.status === "Approved") || matching[0]
+      );
+    },
+    [leaves]
+  );
 
   const stats = useMemo(() => {
     let present = 0;
@@ -162,353 +275,821 @@ export function AttendanceTab({ employeeId, onLeaveClick }: AttendanceTabProps) 
     let late = 0;
     let halfDay = 0;
     let onLeave = 0;
+    let approvedLeaveDays = 0;
+    let pendingLeaveDays = 0;
+    let holiday = 0;
+    let weeklyOff = 0;
+    let overtimeHours = 0;
 
-    if (attendanceData?.data) {
-      attendanceData.data.forEach(item => {
-        if (item.status === "Present") present++;
-        else if (item.status === "Absent") absent++;
-        else if (item.status === "Late") late++;
-        else if (item.status === "Half-Day") halfDay++;
-        else if (item.status === "On Leave") onLeave++;
-      });
-    }
+    const todayEnd = endOfDay(new Date());
+    const daysInRange = eachDayOfInterval({
+      start: activeRange.start,
+      end: activeRange.end,
+    });
 
-    // Include any past days in month that have no attendance record and no approved leave
-    const now = new Date();
-    calendarDays.forEach(day => {
-      if (isSameMonth(day, currentDate) && day < now) {
-        const dateKey = format(day, "yyyy-MM-dd");
-        if (!attendanceMap[dateKey]) {
-          const hasLeave = leaves.some(leave => 
-            leave.status !== 'Rejected' &&
-            isWithinInterval(startOfDay(day), {
-              start: startOfDay(new Date(leave.fromDate)),
-              end: endOfDay(new Date(leave.toDate))
-            })
-          );
-          if (!hasLeave) {
-            absent++;
-          }
+    daysInRange.forEach((day) => {
+      const dateKey = format(day, "yyyy-MM-dd");
+      const attendance = attendanceMap[dateKey];
+      const activeLeave = getActiveLeaveForDay(day);
+
+      const hasRealAttendance =
+        attendance &&
+        (Boolean(attendance.punchIn) ||
+          Boolean(attendance.punchOut) ||
+          (attendance.status !== "Absent" && attendance.status !== "On Leave"));
+
+      if (hasRealAttendance && attendance) {
+        if (attendance.status === "Present") present++;
+        else if (attendance.status === "Late") late++;
+        else if (attendance.status === "Half-Day") halfDay++;
+        else if (attendance.status === "Holiday") holiday++;
+        else if (attendance.status === "WeeklyOff") weeklyOff++;
+        overtimeHours += attendance.overtimeHours || 0;
+      } else if (activeLeave) {
+        onLeave++;
+        if (activeLeave.status === "Pending") pendingLeaveDays++;
+        else approvedLeaveDays++;
+      } else if (attendance) {
+        if (attendance.status === "On Leave") {
+          onLeave++;
+          approvedLeaveDays++;
+        } else if (attendance.status === "Absent") {
+          absent++;
+        } else if (attendance.status === "Holiday") {
+          holiday++;
+        } else if (attendance.status === "WeeklyOff") {
+          weeklyOff++;
         }
+        overtimeHours += attendance.overtimeHours || 0;
+      } else if (day <= todayEnd) {
+        absent++;
       }
     });
 
-    return { present, absent, late, halfDay, onLeave };
-  }, [attendanceData, calendarDays, currentDate, attendanceMap, leaves]);
+    return {
+      present,
+      absent,
+      late,
+      halfDay,
+      onLeave,
+      approvedLeaveDays,
+      pendingLeaveDays,
+      holiday,
+      weeklyOff,
+      overtimeHours: Number(overtimeHours.toFixed(2)),
+    };
+  }, [activeRange, attendanceMap, getActiveLeaveForDay]);
+
+  const computeMonthMiniStats = (monthDate: Date) => {
+    const start = startOfMonth(monthDate);
+    const end = endOfMonth(monthDate);
+    const effectiveStart = start < activeRange.start ? activeRange.start : start;
+    const effectiveEnd = end > activeRange.end ? activeRange.end : end;
+    if (effectiveStart > effectiveEnd) {
+      return { present: 0, absent: 0, onLeave: 0 };
+    }
+    const todayEnd = endOfDay(new Date());
+    let present = 0;
+    let absent = 0;
+    let onLeave = 0;
+
+    eachDayOfInterval({ start: effectiveStart, end: effectiveEnd }).forEach((day) => {
+      const key = format(day, "yyyy-MM-dd");
+      const att = attendanceMap[key];
+      const activeLeave = getActiveLeaveForDay(day);
+      const hasReal =
+        att &&
+        (Boolean(att.punchIn) ||
+          Boolean(att.punchOut) ||
+          (att.status !== "Absent" && att.status !== "On Leave"));
+
+      if (hasReal && att) {
+        if (att.status === "Present" || att.status === "Late") present++;
+      } else if (activeLeave || att?.status === "On Leave") {
+        onLeave++;
+      } else if (att?.status === "Absent" || (!att && day <= todayEnd)) {
+        absent++;
+      }
+    });
+    return { present, absent, onLeave };
+  };
+
+  const twoMonthStartDate = subMonths(currentDate, 1);
 
   return (
     <div className="p-8 bg-slate-50/50 min-h-[600px] flex flex-col gap-6">
       {/* Calendar Header */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-6 bg-white p-6 rounded-2xl border shadow-sm">
-        <div className="flex items-center gap-6">
-          <div className="flex flex-col">
-            <div className="flex items-center gap-2">
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <button className="text-2xl font-bold text-slate-900 tracking-tight hover:text-[#2eb88a] transition-colors flex items-center gap-1 group outline-none">
-                    {format(currentDate, "MMMM")}
-                    <ChevronDown className="h-4 w-4 text-slate-300 group-hover:text-[#2eb88a] transition-colors" />
-                  </button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent className="max-h-64 overflow-y-auto">
-                  {months.map((month, idx) => (
-                    <DropdownMenuItem key={month} onClick={() => handleMonthChange(idx)}>
-                      {month}
-                    </DropdownMenuItem>
-                  ))}
-                </DropdownMenuContent>
-              </DropdownMenu>
+      <div className="flex flex-col gap-5 bg-white p-6 rounded-2xl border shadow-sm">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div className="flex flex-wrap items-center gap-4 md:gap-6">
+            {viewMode === "custom" ? (
+              <div className="flex flex-wrap items-center gap-3">
+                <div className="flex flex-col">
+                  <span className="text-[10px] font-black uppercase tracking-widest text-slate-400 mb-1">
+                    From Date
+                  </span>
+                  <Popover>
+                    <PopoverTrigger asChild>
+                      <Button
+                        variant="outline"
+                        className="h-10 rounded-xl border-slate-200 font-bold text-sm gap-2"
+                      >
+                        <CalendarIcon className="h-4 w-4 text-[#2eb88a]" />
+                        {format(customFrom, "dd MMM yyyy")}
+                      </Button>
+                    </PopoverTrigger>
+                    <PopoverContent className="w-auto p-0 rounded-2xl" align="start">
+                      <Calendar
+                        mode="single"
+                        selected={customFrom}
+                        onSelect={(d) => d && setCustomFrom(d)}
+                        initialFocus
+                      />
+                    </PopoverContent>
+                  </Popover>
+                </div>
 
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <button className="text-2xl font-bold text-slate-900 tracking-tight hover:text-[#2eb88a] transition-colors flex items-center gap-1 group outline-none">
-                    {format(currentDate, "yyyy")}
-                    <ChevronDown className="h-4 w-4 text-slate-300 group-hover:text-[#2eb88a] transition-colors" />
-                  </button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent className="max-h-64 overflow-y-auto">
-                  {years.map((year) => (
-                    <DropdownMenuItem key={year} onClick={() => handleYearChange(year)}>
-                      {year}
-                    </DropdownMenuItem>
-                  ))}
-                </DropdownMenuContent>
-              </DropdownMenu>
-            </div>
-            <p className="text-xs font-bold text-slate-400 uppercase tracking-widest mt-1">Attendance Records</p>
+                <span className="text-slate-300 font-bold mt-4">—</span>
+
+                <div className="flex flex-col">
+                  <span className="text-[10px] font-black uppercase tracking-widest text-slate-400 mb-1">
+                    To Date
+                  </span>
+                  <Popover>
+                    <PopoverTrigger asChild>
+                      <Button
+                        variant="outline"
+                        className="h-10 rounded-xl border-slate-200 font-bold text-sm gap-2"
+                      >
+                        <CalendarIcon className="h-4 w-4 text-[#2eb88a]" />
+                        {format(customTo, "dd MMM yyyy")}
+                      </Button>
+                    </PopoverTrigger>
+                    <PopoverContent className="w-auto p-0 rounded-2xl" align="start">
+                      <Calendar
+                        mode="single"
+                        selected={customTo}
+                        onSelect={(d) => d && setCustomTo(d)}
+                        initialFocus
+                      />
+                    </PopoverContent>
+                  </Popover>
+                </div>
+              </div>
+            ) : (
+              <div className="flex flex-col">
+                <div className="flex flex-wrap items-center gap-2">
+                  {viewMode === "2-months" && (
+                    <>
+                      <span className="text-2xl font-bold text-slate-700 tracking-tight">
+                        {format(twoMonthStartDate, "MMMM yyyy")}
+                      </span>
+                      <span className="text-xl font-bold text-slate-300">—</span>
+                    </>
+                  )}
+
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <button className="text-2xl font-bold text-slate-900 tracking-tight hover:text-[#2eb88a] transition-colors flex items-center gap-1 group outline-none">
+                        {format(currentDate, "MMMM")}
+                        <ChevronDown className="h-4 w-4 text-slate-300 group-hover:text-[#2eb88a] transition-colors" />
+                      </button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent className="max-h-64 overflow-y-auto">
+                      {monthsList.map((month, idx) => (
+                        <DropdownMenuItem
+                          key={month}
+                          onClick={() => handleMonthChange(idx)}
+                        >
+                          {month}
+                        </DropdownMenuItem>
+                      ))}
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <button className="text-2xl font-bold text-slate-900 tracking-tight hover:text-[#2eb88a] transition-colors flex items-center gap-1 group outline-none">
+                        {format(currentDate, "yyyy")}
+                        <ChevronDown className="h-4 w-4 text-slate-300 group-hover:text-[#2eb88a] transition-colors" />
+                      </button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent className="max-h-64 overflow-y-auto">
+                      {years.map((year) => (
+                        <DropdownMenuItem
+                          key={year}
+                          onClick={() => handleYearChange(year)}
+                        >
+                          {year}
+                        </DropdownMenuItem>
+                      ))}
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                </div>
+                <p className="text-xs font-bold text-slate-400 uppercase tracking-widest mt-1">
+                  {viewMode === "2-months"
+                    ? "2-Month Attendance & Leave Records"
+                    : "Attendance Records"}
+                </p>
+              </div>
+            )}
+
+            {viewMode !== "custom" && (
+              <div className="flex items-center gap-1 bg-slate-50 p-1 rounded-xl border">
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  onClick={prevPeriod}
+                  className="h-9 w-9 text-slate-500"
+                >
+                  <ChevronLeft className="h-5 w-5" />
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={goToToday}
+                  className="h-9 px-4 text-xs font-bold text-slate-600 hover:bg-white hover:shadow-sm"
+                >
+                  Today
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  onClick={nextPeriod}
+                  className="h-9 w-9 text-slate-500"
+                >
+                  <ChevronRight className="h-5 w-5" />
+                </Button>
+              </div>
+            )}
           </div>
-          
-          <div className="flex items-center gap-1 bg-slate-50 p-1 rounded-xl border">
-            <Button variant="ghost" size="icon" onClick={prevMonth} className="h-9 w-9 text-slate-500">
-              <ChevronLeft className="h-5 w-5" />
-            </Button>
-            <Button variant="ghost" size="sm" onClick={goToToday} className="h-9 px-4 text-xs font-bold text-slate-600 hover:bg-white hover:shadow-sm">
-              Today
-            </Button>
-            <Button variant="ghost" size="icon" onClick={nextMonth} className="h-9 w-9 text-slate-500">
-              <ChevronRight className="h-5 w-5" />
-            </Button>
+
+          {/* Period Mode Toggle */}
+          <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl self-start lg:self-auto">
+            {(
+              [
+                { id: "1-month", label: "1 Month" },
+                { id: "2-months", label: "2 Months" },
+                { id: "custom", label: "Custom Range" },
+              ] as { id: ViewMode; label: string }[]
+            ).map((mode) => (
+              <button
+                key={mode.id}
+                type="button"
+                onClick={() => setViewMode(mode.id)}
+                className={cn(
+                  "px-3.5 py-2 rounded-lg text-xs font-bold transition-all whitespace-nowrap",
+                  viewMode === mode.id
+                    ? "bg-white text-slate-900 shadow-sm"
+                    : "text-slate-500 hover:text-slate-700"
+                )}
+              >
+                {mode.label}
+              </button>
+            ))}
           </div>
         </div>
 
         {/* Legend */}
-        <div className="flex flex-wrap items-center gap-4">
+        <div className="flex flex-wrap items-center gap-4 pt-3 border-t border-slate-100">
           {Object.entries(statusColors).map(([status, colorClass]) => (
             <div key={status} className="flex items-center gap-2">
-              <div className={cn("w-2.5 h-2.5 rounded-full border", colorClass.split(' ')[2].replace('border-', 'bg-'))} />
-              <span className="text-[10px] font-black uppercase tracking-widest text-slate-400">{status}</span>
+              <div
+                className={cn(
+                  "w-2.5 h-2.5 rounded-full border",
+                  colorClass.split(" ")[2].replace("border-", "bg-")
+                )}
+              />
+              <span className="text-[10px] font-black uppercase tracking-widest text-slate-400">
+                {status}
+              </span>
             </div>
           ))}
         </div>
       </div>
 
       {/* Quick Stats */}
-      <div className="grid grid-cols-2 gap-4 max-w-md">
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-4">
         {[
-          { label: "Present", value: stats.present, color: "text-emerald-600", bg: "bg-emerald-50", icon: CheckCircle2 },
-          { label: "Absent", value: stats.absent, color: "text-rose-600", bg: "bg-rose-50", icon: XCircle },
+          {
+            label: "Present",
+            value: stats.present,
+            sub: stats.overtimeHours > 0 ? `+${stats.overtimeHours}h OT` : undefined,
+            color: "text-emerald-600",
+            bg: "bg-emerald-50",
+            icon: CheckCircle2,
+          },
+          {
+            label: "Absent",
+            value: stats.absent,
+            color: "text-rose-600",
+            bg: "bg-rose-50",
+            icon: XCircle,
+          },
+          {
+            label: "On Leave",
+            value: stats.onLeave,
+            sub:
+              stats.pendingLeaveDays > 0
+                ? `${stats.approvedLeaveDays} Appr · ${stats.pendingLeaveDays} Pend`
+                : stats.onLeave > 0
+                  ? `${stats.approvedLeaveDays} Approved`
+                  : undefined,
+            color: "text-blue-600",
+            bg: "bg-blue-50",
+            icon: CalendarDays,
+            onClick: onLeaveClick,
+          },
+          {
+            label: "Half-Day",
+            value: stats.halfDay,
+            color: "text-orange-600",
+            bg: "bg-orange-50",
+            icon: AlertCircle,
+          },
+          {
+            label: "Holiday / Off",
+            value: stats.holiday + stats.weeklyOff,
+            sub:
+              stats.weeklyOff > 0
+                ? `${stats.holiday} Hol · ${stats.weeklyOff} Off`
+                : undefined,
+            color: "text-violet-600",
+            bg: "bg-violet-50",
+            icon: CalendarIcon,
+          },
+          {
+            label: "Late",
+            value: stats.late,
+            color: "text-amber-600",
+            bg: "bg-amber-50",
+            icon: Clock,
+          },
         ].map((stat) => (
-          <div key={stat.label} className="bg-white p-4 rounded-2xl border shadow-sm flex items-center justify-between">
+          <div
+            key={stat.label}
+            onClick={stat.onClick}
+            className={cn(
+              "bg-white p-4 rounded-2xl border shadow-sm flex items-center justify-between transition-all",
+              stat.onClick && "cursor-pointer hover:border-blue-200 hover:shadow-md"
+            )}
+          >
             <div>
-              <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">{stat.label}</p>
-              <p className={cn("text-xl font-black mt-1", stat.color)}>{stat.value}</p>
+              <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">
+                {stat.label}
+              </p>
+              <p className={cn("text-xl font-black mt-1", stat.color)}>
+                {stat.value}
+              </p>
+              {stat.sub && (
+                <p className="text-[10px] font-bold text-slate-400 mt-0.5">
+                  {stat.sub}
+                </p>
+              )}
             </div>
-            <div className={cn("w-9 h-9 rounded-xl flex items-center justify-center font-bold text-xs", stat.bg, stat.color)}>
+            <div
+              className={cn(
+                "w-9 h-9 rounded-xl flex items-center justify-center font-bold text-xs shrink-0",
+                stat.bg,
+                stat.color
+              )}
+            >
               <stat.icon className="h-5 w-5" />
             </div>
           </div>
         ))}
       </div>
 
-      {/* Calendar Grid */}
-      <div className="bg-white rounded-2xl border shadow-sm overflow-hidden flex-1 flex flex-col">
-        {/* Days of week header */}
-        <div className="grid grid-cols-7 border-b bg-slate-50/50">
-          {["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map(day => (
-            <div key={day} className="py-4 text-center">
-              <span className="text-[11px] font-black uppercase tracking-[0.2em] text-slate-400">{day}</span>
-            </div>
-          ))}
-        </div>
+      {/* Calendar Grids (1 or multiple months) */}
+      <div className="flex flex-col gap-6">
+        {displayMonths.map((monthDate) => {
+          const mStart = startOfMonth(monthDate);
+          const mEnd = endOfMonth(mStart);
+          const gridStart = startOfWeek(mStart);
+          const gridEnd = endOfWeek(mEnd);
+          const calendarDays = eachDayOfInterval({ start: gridStart, end: gridEnd });
+          const mini = computeMonthMiniStats(monthDate);
 
-        {/* Grid Cells */}
-        <div className="flex-1 grid grid-cols-7 auto-rows-fr">
-          {isLoading ? (
-            Array.from({ length: 35 }).map((_, i) => (
-              <div key={i} className="border-r border-b p-4 min-h-[120px]">
-                <Skeleton className="h-4 w-6 mb-4" />
-                <Skeleton className="h-8 w-full rounded-lg" />
-              </div>
-            ))
-          ) : (
-            calendarDays.map((day, idx) => {
-              const dateKey = format(day, "yyyy-MM-dd");
-              const attendance = attendanceMap[dateKey];
-              const isCurrentMonth = isSameMonth(day, currentDate);
-              const isToday = isSameDay(day, new Date());
-              const StatusIcon = attendance ? statusIcons[attendance.status] : null;
-
-              // Find if this day falls within any leave period (excluding rejected ones)
-              const activeLeave = leaves.find(leave => 
-                leave.status !== 'Rejected' &&
-                isWithinInterval(startOfDay(day), {
-                  start: startOfDay(new Date(leave.fromDate)),
-                  end: endOfDay(new Date(leave.toDate))
-                })
-              );
-
-              return (
-                <div 
-                  key={idx} 
-                  className={cn(
-                    "border-r border-b p-4 min-h-[140px] transition-colors flex flex-col gap-3",
-                    !isCurrentMonth ? "bg-slate-50/50" : "bg-white",
-                    idx % 7 === 6 ? "border-r-0" : ""
-                  )}
-                >
-                  <div className="flex items-center justify-between">
-                    <span className={cn(
-                      "text-sm font-bold w-7 h-7 flex items-center justify-center rounded-full transition-colors",
-                      isToday ? "bg-[#2eb88a] text-white shadow-md shadow-emerald-200" : 
-                      isCurrentMonth ? "text-slate-800" : "text-slate-300"
-                    )}>
-                      {format(day, "d")}
-                    </span>
-                    {attendance?.overtimeHours > 0 && (
-                      <span className="text-[9px] font-black text-amber-500 uppercase tracking-tighter">
-                        +{attendance.overtimeHours}h OT
-                      </span>
-                    )}
+          return (
+            <div
+              key={format(monthDate, "yyyy-MM")}
+              className="bg-white rounded-2xl border shadow-sm overflow-hidden flex flex-col"
+            >
+              {/* Show per-month banner when viewing multiple months */}
+              {displayMonths.length > 1 && (
+                <div className="px-6 py-4 border-b bg-slate-50/70 flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-2.5">
+                    <CalendarIcon className="h-4 w-4 text-[#2eb88a]" />
+                    <h3 className="text-base font-bold text-slate-800">
+                      {format(monthDate, "MMMM yyyy")}
+                    </h3>
                   </div>
+                  <div className="flex items-center gap-3 text-[11px] font-bold">
+                    <span className="px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-600 border border-emerald-100">
+                      Present: {mini.present}
+                    </span>
+                    <span className="px-2.5 py-1 rounded-lg bg-rose-50 text-rose-600 border border-rose-100">
+                      Absent: {mini.absent}
+                    </span>
+                    <span className="px-2.5 py-1 rounded-lg bg-blue-50 text-blue-600 border border-blue-100">
+                      On Leave: {mini.onLeave}
+                    </span>
+                  </div>
+                </div>
+              )}
 
-                  {attendance ? (
-                    <div className="flex flex-col gap-2">
-                      <div className={cn(
-                        "flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-[10px] font-bold uppercase tracking-tight",
-                        statusColors[attendance.status as AttendanceStatus]
-                      )}>
-                        {StatusIcon && <StatusIcon className="h-3 w-3" />}
-                        {attendance.status}
-                      </div>
-                      
-                      {attendance.punchIn && (
-                        <div className="flex flex-col gap-1 px-1">
-                          <div className="flex items-center justify-between text-[10px] font-bold">
-                            <span className="text-slate-400 uppercase tracking-tighter">In:</span>
-                            <span className="text-slate-700">{formatTimeTo12Hr(attendance.punchIn)}</span>
-                          </div>
-                          {attendance.punchOut ? (
-                            <div className="flex items-center justify-between text-[10px] font-bold">
-                              <span className="text-slate-400 uppercase tracking-tighter">Out:</span>
-                              <span className="text-slate-700">{formatTimeTo12Hr(attendance.punchOut)}</span>
-                            </div>
-                          ) : (
-                            <div className="flex items-center justify-between text-[10px] font-bold">
-                              <span className="text-slate-400 uppercase tracking-tighter">Out:</span>
-                              <span className="text-amber-500 animate-pulse italic">— Missed</span>
-                            </div>
-                          )}
-                        </div>
-                      )}
-
-                      {activeLeave && (
-                        <Tooltip>
-                          <TooltipTrigger asChild>
-                            <div 
-                              onClick={() => onLeaveClick?.()}
-                              className="flex flex-col gap-0.5 mt-1 pt-1 border-t border-slate-100/50 cursor-pointer group/leave active:scale-95 transition-transform"
-                            >
-                                <span className={cn(
-                                  "text-[8px] font-black uppercase tracking-tighter",
-                                  activeLeave.status === 'Approved' ? "text-emerald-500" : 
-                                  activeLeave.status === 'Rejected' ? "text-rose-500" : "text-amber-500"
-                                )}>
-                                  {activeLeave.status}
-                                </span>
-                                <span className="text-[8px] font-black text-slate-400 uppercase tracking-tighter">
-                                  {activeLeave.isPaid ? "Paid" : "Unpaid"}
-                                </span>
-                              <span className="text-[9px] font-bold text-blue-500 italic truncate group-hover/leave:text-blue-600 transition-colors">
-                                {activeLeave.leaveType} Leave
-                              </span>
-                              {activeLeave.reason && (
-                                <span className="text-[8px] text-slate-400 italic truncate leading-tight mt-0.5">
-                                  &quot;{activeLeave.reason}&quot;
-                                </span>
-                              )}
-                            </div>
-                          </TooltipTrigger>
-                          <TooltipContent side="bottom" className="max-w-[220px] p-0 bg-slate-900 border-slate-800 shadow-2xl rounded-xl overflow-hidden">
-                            <div className="p-3 space-y-2">
-                              <div className="flex items-center justify-between gap-4">
-                                <span className="text-[9px] font-black uppercase tracking-widest text-slate-500">Leave Detail</span>
-                                <span className={cn(
-                                  "text-[8px] font-bold px-2 py-0.5 rounded-full border uppercase tracking-tighter",
-                                  activeLeave.status === 'Approved' ? "bg-emerald-500/10 text-emerald-400 border-emerald-500/20" : 
-                                  activeLeave.status === 'Rejected' ? "bg-rose-500/10 text-rose-400 border-rose-500/20" : "bg-amber-500/10 text-amber-400 border-amber-500/20"
-                                )}>
-                                  {activeLeave.status}
-                                </span>
-                              </div>
-                              <div className="space-y-1">
-                                <p className="text-sm font-bold text-white italic font-heading">{activeLeave.leaveType} Leave</p>
-                                <p className="text-[10px] text-slate-400 font-medium">
-                                  {format(new Date(activeLeave.fromDate), "MMM d")} — {format(new Date(activeLeave.toDate), "MMM d, yyyy")}
-                                </p>
-                              </div>
-                              <div className="pt-2 border-t border-slate-800">
-                                <p className="text-[10px] font-medium leading-relaxed text-slate-300 italic">
-                                  &quot;{activeLeave.reason}&quot;
-                                </p>
-                              </div>
-                            </div>
-                          </TooltipContent>
-                        </Tooltip>
-                      )}
+              {/* Days of week header */}
+              <div className="grid grid-cols-7 border-b bg-slate-50/50">
+                {["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map(
+                  (day) => (
+                    <div key={day} className="py-4 text-center">
+                      <span className="text-[11px] font-black uppercase tracking-[0.2em] text-slate-400">
+                        {day}
+                      </span>
                     </div>
-                  ) : activeLeave ? (
-                    <Tooltip>
-                      <TooltipTrigger asChild>
-                        <div 
-                          onClick={() => onLeaveClick?.()}
-                          className="flex flex-col gap-2 cursor-pointer group/leave active:scale-95 transition-transform"
+                  )
+                )}
+              </div>
+
+              {/* Grid Cells */}
+              <div className="flex-1 grid grid-cols-7 auto-rows-fr">
+                {isLoading
+                  ? Array.from({ length: 35 }).map((_, i) => (
+                      <div key={i} className="border-r border-b p-4 min-h-[120px]">
+                        <Skeleton className="h-4 w-6 mb-4" />
+                        <Skeleton className="h-8 w-full rounded-lg" />
+                      </div>
+                    ))
+                  : calendarDays.map((day, idx) => {
+                      const dateKey = format(day, "yyyy-MM-dd");
+                      const attendance = attendanceMap[dateKey];
+                      const isCurrentMonth = isSameMonth(day, monthDate);
+                      const isInCustomRange =
+                        viewMode !== "custom" ||
+                        isWithinInterval(startOfDay(day), {
+                          start: startOfDay(activeRange.start),
+                          end: endOfDay(activeRange.end),
+                        });
+                      const isActiveCell = isCurrentMonth && isInCustomRange;
+                      const isToday = isSameDay(day, new Date());
+                      const activeLeave = getActiveLeaveForDay(day);
+
+                      const hasRealAttendance =
+                        attendance &&
+                        (Boolean(attendance.punchIn) ||
+                          Boolean(attendance.punchOut) ||
+                          (attendance.status !== "Absent" &&
+                            attendance.status !== "On Leave"));
+
+                      const StatusIcon = attendance
+                        ? statusIcons[attendance.status]
+                        : null;
+
+                      return (
+                        <div
+                          key={idx}
+                          className={cn(
+                            "border-r border-b p-4 min-h-[140px] transition-colors flex flex-col gap-3",
+                            !isActiveCell ? "bg-slate-50/50 opacity-55" : "bg-white",
+                            idx % 7 === 6 ? "border-r-0" : ""
+                          )}
                         >
-                          <div className={cn(
-                            "flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-[10px] font-bold uppercase tracking-tight transition-all group-hover/leave:shadow-sm group-hover/leave:border-blue-200",
-                            statusColors["On Leave"]
-                          )}>
-                            <Info className="h-3 w-3" />
-                            On Leave
-                          </div>
-                          <div className="px-1 flex flex-col gap-1">
-                            <div className="flex items-center justify-between">
-                              <span className="text-[10px] font-bold text-blue-500 italic group-hover/leave:text-blue-600 transition-colors">
-                                {activeLeave.leaveType}
-                              </span>
-                              <span className="text-[9px] font-black text-slate-400 uppercase tracking-tighter">
-                                {activeLeave.isPaid ? "Paid" : "Unpaid"}
-                              </span>
-                            </div>
-                            <span className={cn(
-                              "text-[9px] font-black uppercase tracking-tighter",
-                              activeLeave.status === 'Approved' ? "text-emerald-500" : 
-                              activeLeave.status === 'Rejected' ? "text-rose-500" : "text-amber-500"
-                            )}>
-                              {activeLeave.status}
+                          <div className="flex items-center justify-between">
+                            <span
+                              className={cn(
+                                "text-sm font-bold w-7 h-7 flex items-center justify-center rounded-full transition-colors",
+                                isToday
+                                  ? "bg-[#2eb88a] text-white shadow-md shadow-emerald-200"
+                                  : isActiveCell
+                                    ? "text-slate-800"
+                                    : "text-slate-300"
+                              )}
+                            >
+                              {format(day, "d")}
                             </span>
-                            {activeLeave.reason && (
-                              <span className="text-[8px] text-slate-400 italic truncate leading-tight mt-0.5">
-                                &quot;{activeLeave.reason}&quot;
+                            {attendance && attendance.overtimeHours > 0 && (
+                              <span className="text-[9px] font-black text-amber-500 uppercase tracking-tighter">
+                                +{attendance.overtimeHours}h OT
                               </span>
                             )}
                           </div>
+
+                          {hasRealAttendance && attendance ? (
+                            <div className="flex flex-col gap-2">
+                              <div
+                                className={cn(
+                                  "flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-[10px] font-bold uppercase tracking-tight",
+                                  statusColors[
+                                    attendance.status as AttendanceStatus
+                                  ]
+                                )}
+                              >
+                                {StatusIcon && <StatusIcon className="h-3 w-3" />}
+                                {attendance.status}
+                              </div>
+
+                              {attendance.punchIn && (
+                                <div className="flex flex-col gap-1 px-1">
+                                  <div className="flex items-center justify-between text-[10px] font-bold">
+                                    <span className="text-slate-400 uppercase tracking-tighter">
+                                      In:
+                                    </span>
+                                    <span className="text-slate-700">
+                                      {formatTimeTo12Hr(attendance.punchIn)}
+                                    </span>
+                                  </div>
+                                  {attendance.punchOut ? (
+                                    <div className="flex items-center justify-between text-[10px] font-bold">
+                                      <span className="text-slate-400 uppercase tracking-tighter">
+                                        Out:
+                                      </span>
+                                      <span className="text-slate-700">
+                                        {formatTimeTo12Hr(attendance.punchOut)}
+                                      </span>
+                                    </div>
+                                  ) : (
+                                    <div className="flex items-center justify-between text-[10px] font-bold">
+                                      <span className="text-slate-400 uppercase tracking-tighter">
+                                        Out:
+                                      </span>
+                                      <span className="text-amber-500 animate-pulse italic">
+                                        — Missed
+                                      </span>
+                                    </div>
+                                  )}
+                                </div>
+                              )}
+
+                              {activeLeave && (
+                                <LeaveCellBadge
+                                  leave={activeLeave}
+                                  onClick={onLeaveClick}
+                                  compact
+                                />
+                              )}
+                            </div>
+                          ) : activeLeave ? (
+                            <LeaveCellBadge
+                              leave={activeLeave}
+                              onClick={onLeaveClick}
+                            />
+                          ) : attendance ? (
+                            <div className="flex flex-col gap-2">
+                              <div
+                                className={cn(
+                                  "flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-[10px] font-bold uppercase tracking-tight",
+                                  statusColors[
+                                    attendance.status as AttendanceStatus
+                                  ]
+                                )}
+                              >
+                                {StatusIcon && <StatusIcon className="h-3 w-3" />}
+                                {attendance.status}
+                              </div>
+                            </div>
+                          ) : (
+                            isActiveCell &&
+                            day <= endOfDay(new Date()) && (
+                              <div className="flex flex-col gap-2">
+                                <div
+                                  className={cn(
+                                    "flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-[10px] font-bold uppercase tracking-tight",
+                                    statusColors["Absent"]
+                                  )}
+                                >
+                                  <XCircle className="h-3 w-3" />
+                                  Absent
+                                </div>
+                              </div>
+                            )
+                          )}
                         </div>
-                      </TooltipTrigger>
-                      <TooltipContent side="bottom" className="max-w-[220px] p-0 bg-slate-900 border-slate-800 shadow-2xl rounded-xl overflow-hidden">
-                        <div className="p-3 space-y-2">
-                          <div className="flex items-center justify-between gap-4">
-                            <span className="text-[9px] font-black uppercase tracking-widest text-slate-500">Leave Detail</span>
-                            <span className={cn(
-                              "text-[8px] font-bold px-2 py-0.5 rounded-full border uppercase tracking-tighter",
-                              activeLeave.status === 'Approved' ? "bg-emerald-500/10 text-emerald-400 border-emerald-500/20" : 
-                              activeLeave.status === 'Rejected' ? "bg-rose-500/10 text-rose-400 border-rose-500/20" : "bg-amber-500/10 text-amber-400 border-amber-500/20"
-                            )}>
-                              {activeLeave.status}
-                            </span>
-                          </div>
-                          <div className="space-y-1">
-                            <p className="text-sm font-bold text-white italic font-heading">{activeLeave.leaveType} Leave</p>
-                            <p className="text-[10px] text-slate-400 font-medium">
-                              {format(new Date(activeLeave.fromDate), "MMM d")} — {format(new Date(activeLeave.toDate), "MMM d, yyyy")}
-                            </p>
-                          </div>
-                          <div className="pt-2 border-t border-slate-800">
-                            <p className="text-[10px] font-medium leading-relaxed text-slate-300 italic">
-                              &quot;{activeLeave.reason}&quot;
-                            </p>
-                          </div>
-                        </div>
-                      </TooltipContent>
-                    </Tooltip>
-                  ) : (
-                    isCurrentMonth && day < new Date() && (
-                      <div className="flex flex-col gap-2">
-                        <div className={cn(
-                          "flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-[10px] font-bold uppercase tracking-tight",
-                          statusColors["Absent"]
-                        )}>
-                          <XCircle className="h-3 w-3" />
-                          Absent
-                        </div>
-                      </div>
-                    )
-                  )}
-                </div>
-              );
-            })
+                      );
+                    })}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      {/* Leaves Summary Section for Selected Period */}
+      <div className="bg-white rounded-2xl border shadow-sm p-6 flex flex-col gap-4">
+        <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-100">
+          <div className="flex items-center gap-2.5">
+            <div className="h-8 w-8 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center">
+              <FileText className="h-4 w-4" />
+            </div>
+            <div>
+              <h3 className="text-sm font-bold text-slate-800">
+                Leave Records in Selected Period
+              </h3>
+              <p className="text-[11px] font-medium text-slate-400">
+                {format(activeRange.start, "dd MMM yyyy")} —{" "}
+                {format(activeRange.end, "dd MMM yyyy")} ({leaves.length}{" "}
+                {leaves.length === 1 ? "application" : "applications"})
+              </p>
+            </div>
+          </div>
+
+          {onLeaveClick && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={onLeaveClick}
+              className="rounded-xl text-xs font-bold gap-1.5 border-slate-200"
+            >
+              Open Leaves Tab
+              <ArrowUpRight className="h-3.5 w-3.5" />
+            </Button>
           )}
         </div>
+
+        {isLoading ? (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <Skeleton className="h-16 w-full rounded-xl" />
+            <Skeleton className="h-16 w-full rounded-xl" />
+          </div>
+        ) : leaves.length > 0 ? (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            {leaves.map((leave) => (
+              <div
+                key={leave._id}
+                onClick={() => onLeaveClick?.()}
+                className="flex items-start justify-between gap-4 p-4 rounded-xl border border-slate-100 bg-slate-50/50 hover:bg-blue-50/30 hover:border-blue-100 transition-colors cursor-pointer"
+              >
+                <div className="space-y-1 min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-sm font-bold text-slate-800">
+                      {leave.leaveType} Leave
+                    </span>
+                    <span
+                      className={cn(
+                        "text-[9px] font-black uppercase px-2 py-0.5 rounded-full border",
+                        leave.status === "Approved"
+                          ? "bg-emerald-50 text-emerald-600 border-emerald-200"
+                          : leave.status === "Rejected"
+                            ? "bg-rose-50 text-rose-600 border-rose-200"
+                            : "bg-amber-50 text-amber-600 border-amber-200"
+                      )}
+                    >
+                      {leave.status}
+                    </span>
+                    <span className="text-[9px] font-black uppercase px-2 py-0.5 rounded-full bg-slate-100 text-slate-500">
+                      {leave.isPaid ? "Paid" : "Unpaid"}
+                    </span>
+                  </div>
+                  <p className="text-xs font-semibold text-slate-500">
+                    {format(parseUtcDateToLocal(leave.fromDate), "dd MMM yyyy")}{" "}
+                    — {format(parseUtcDateToLocal(leave.toDate), "dd MMM yyyy")}{" "}
+                    · {leave.totalDays}{" "}
+                    {leave.totalDays === 1 ? "day" : "days"}
+                  </p>
+                  {leave.reason && (
+                    <p className="text-xs text-slate-400 italic truncate">
+                      &quot;{leave.reason}&quot;
+                    </p>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <p className="text-xs font-medium text-slate-400 py-2">
+            No leave applications found for this period.
+          </p>
+        )}
       </div>
     </div>
+  );
+}
+
+function LeaveCellBadge({
+  leave,
+  onClick,
+  compact = false,
+}: {
+  leave: Leave;
+  onClick?: () => void;
+  compact?: boolean;
+}) {
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        {compact ? (
+          <div
+            onClick={() => onClick?.()}
+            className="flex flex-col gap-0.5 mt-1 pt-1 border-t border-slate-100/50 cursor-pointer group/leave active:scale-95 transition-transform"
+          >
+            <div className="flex items-center justify-between gap-1">
+              <span
+                className={cn(
+                  "text-[8px] font-black uppercase tracking-tighter",
+                  leave.status === "Approved"
+                    ? "text-emerald-500"
+                    : leave.status === "Rejected"
+                      ? "text-rose-500"
+                      : "text-amber-500"
+                )}
+              >
+                {leave.status}
+              </span>
+              <span className="text-[8px] font-black text-slate-400 uppercase tracking-tighter">
+                {leave.isPaid ? "Paid" : "Unpaid"}
+              </span>
+            </div>
+            <span className="text-[9px] font-bold text-blue-500 italic truncate group-hover/leave:text-blue-600 transition-colors">
+              {leave.leaveType} Leave
+            </span>
+            {leave.reason && (
+              <span className="text-[8px] text-slate-400 italic truncate leading-tight mt-0.5">
+                &quot;{leave.reason}&quot;
+              </span>
+            )}
+          </div>
+        ) : (
+          <div
+            onClick={() => onClick?.()}
+            className="flex flex-col gap-2 cursor-pointer group/leave active:scale-95 transition-transform"
+          >
+            <div
+              className={cn(
+                "flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-[10px] font-bold uppercase tracking-tight transition-all group-hover/leave:shadow-sm group-hover/leave:border-blue-200",
+                statusColors["On Leave"]
+              )}
+            >
+              <Info className="h-3 w-3" />
+              On Leave
+            </div>
+            <div className="px-1 flex flex-col gap-1">
+              <div className="flex items-center justify-between">
+                <span className="text-[10px] font-bold text-blue-500 italic group-hover/leave:text-blue-600 transition-colors">
+                  {leave.leaveType}
+                </span>
+                <span className="text-[9px] font-black text-slate-400 uppercase tracking-tighter">
+                  {leave.isPaid ? "Paid" : "Unpaid"}
+                </span>
+              </div>
+              <span
+                className={cn(
+                  "text-[9px] font-black uppercase tracking-tighter",
+                  leave.status === "Approved"
+                    ? "text-emerald-500"
+                    : leave.status === "Rejected"
+                      ? "text-rose-500"
+                      : "text-amber-500"
+                )}
+              >
+                {leave.status}
+              </span>
+              {leave.reason && (
+                <span className="text-[8px] text-slate-400 italic truncate leading-tight mt-0.5">
+                  &quot;{leave.reason}&quot;
+                </span>
+              )}
+            </div>
+          </div>
+        )}
+      </TooltipTrigger>
+      <TooltipContent
+        side="bottom"
+        className="max-w-[220px] p-0 bg-slate-900 border-slate-800 shadow-2xl rounded-xl overflow-hidden"
+      >
+        <div className="p-3 space-y-2">
+          <div className="flex items-center justify-between gap-4">
+            <span className="text-[9px] font-black uppercase tracking-widest text-slate-500">
+              Leave Detail
+            </span>
+            <span
+              className={cn(
+                "text-[8px] font-bold px-2 py-0.5 rounded-full border uppercase tracking-tighter",
+                leave.status === "Approved"
+                  ? "bg-emerald-500/10 text-emerald-400 border-emerald-500/20"
+                  : leave.status === "Rejected"
+                    ? "bg-rose-500/10 text-rose-400 border-rose-500/20"
+                    : "bg-amber-500/10 text-amber-400 border-amber-500/20"
+              )}
+            >
+              {leave.status}
+            </span>
+          </div>
+          <div className="space-y-1">
+            <p className="text-sm font-bold text-white italic font-heading">
+              {leave.leaveType} Leave
+            </p>
+            <p className="text-[10px] text-slate-400 font-medium">
+              {format(parseUtcDateToLocal(leave.fromDate), "MMM d")} —{" "}
+              {format(parseUtcDateToLocal(leave.toDate), "MMM d, yyyy")}
+            </p>
+          </div>
+          {leave.reason && (
+            <div className="pt-2 border-t border-slate-800">
+              <p className="text-[10px] font-medium leading-relaxed text-slate-300 italic">
+                &quot;{leave.reason}&quot;
+              </p>
+            </div>
+          )}
+        </div>
+      </TooltipContent>
+    </Tooltip>
   );
 }

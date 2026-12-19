@@ -54,7 +54,7 @@ export default function EmployeeProfilePage() {
         </Button>
       </div>
 
-      <div className="max-w-7xl mx-auto w-full px-4 sm:px-6 lg:px-8 mt-6">
+      <div className=" w-full px-4 sm:px-6 lg:px-8 mt-6">
         <div className="bg-white rounded-2xl shadow-sm border overflow-hidden">
           <ProfileHeader employee={employee} />
           <ProfileTabs activeTab={activeTab} onChange={setActiveTab} />

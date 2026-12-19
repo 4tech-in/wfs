@@ -1,3 +1,5 @@
+import type { Leave } from './leave';
+
 /**
  * Attendance status types
  */
@@ -64,6 +66,21 @@ export interface Attendance {
   createdAt: string;
   updatedAt: string;
   __v: number;
+  leave?: Leave | null;
+}
+
+export interface AttendanceUserSummary {
+  present: number;
+  absent: number;
+  late: number;
+  halfDay: number;
+  onLeave: number;
+  holiday: number;
+  weeklyOff: number;
+  totalWorkedMinutes: number;
+  overtimeHours: number;
+  approvedLeaveDays: number;
+  pendingLeaveDays: number;
 }
 
 /**
@@ -94,6 +111,13 @@ export interface UserAttendanceItem {
  */
 export interface AttendanceResponse {
   data: Attendance[];
+  leaves?: Leave[];
+  summary?: AttendanceUserSummary;
+  range?: {
+    startDate: string;
+    endDate: string;
+    months: number;
+  };
   total: number;
   page: number;
   limit: number;

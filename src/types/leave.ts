@@ -42,6 +42,13 @@ export interface LeaveListResponse {
   success: boolean;
   data: Leave[];
   total: number;
+  counts?: {
+    total: number;
+    Pending: number;
+    Approved: number;
+    Rejected: number;
+    totalDays?: number;
+  };
 }
 
 export interface UpdateLeaveRequest {

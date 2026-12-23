@@ -3,12 +3,16 @@ export type SalaryType = 'monthly' | 'hourly' | 'daily';
 export interface SalaryPayload {
   userId?: string;
   userIds?: string[];
+  /** Apply to every employee of this company instead of userIds */
+  allEmployeesOfCompanyId?: string;
   hourly: boolean;
   monthly: boolean;
   daily: boolean;
   monthlySalary?: number;
   hourlyRate?: number;
   dailyRate?: number;
+  /** Omit to leave each employee's policy unchanged; null removes it */
+  payrollPolicyId?: string | null;
 }
 
 export interface SalaryListItem {
@@ -20,6 +24,8 @@ export interface SalaryListItem {
     email?: string;
     otherName?: string;
     uniqueId?: string;
+    companyId?: { _id: string; name: string } | null;
+    payrollPolicyId?: { _id: string; name: string } | null;
   };
   user?: {
     _id: string;
@@ -28,6 +34,8 @@ export interface SalaryListItem {
     email?: string;
     otherName?: string;
     uniqueId?: string;
+    companyId?: { _id: string; name: string } | null;
+    payrollPolicyId?: { _id: string; name: string } | null;
   };
   hourly: boolean;
   monthly: boolean;

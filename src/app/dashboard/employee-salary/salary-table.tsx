@@ -112,6 +112,27 @@ export function SalaryTable({
       },
     },
     {
+      id: "company",
+      header: "Company",
+      cell: ({ row }) => (
+        <span className="text-xs font-medium text-slate-600">
+          {getEmployeeData(row.original)?.companyId?.name || "—"}
+        </span>
+      ),
+    },
+    {
+      id: "payrollPolicy",
+      header: "Payroll Policy",
+      cell: ({ row }) => {
+        const policyName = getEmployeeData(row.original)?.payrollPolicyId?.name
+        return policyName ? (
+          <span className="text-xs font-semibold text-slate-700">{policyName}</span>
+        ) : (
+          <span className="text-xs font-medium text-amber-600">Not set</span>
+        )
+      },
+    },
+    {
       accessorKey: "type",
       header: "Salary Type",
       cell: ({ row }) => getSalaryTypeBadge(row.original),

@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { salaryService } from "@/services/salary-service";
+import { QUERY_KEYS } from "@/constants/query-keys";
 import { SalaryPayload, SalaryListResponse, PayrollCalculationResult, BulkPayrollCalculationResult } from "@/types/salary";
 
 /**
@@ -27,6 +28,9 @@ export function useCreateSalaryMutation() {
     mutationFn: (data: SalaryPayload) => salaryService.createSalary(data),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['salaries'] });
+      // Saving can change the payroll policy, which employee screens and calculations use
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.users.all });
+      queryClient.invalidateQueries({ queryKey: ['payroll-calculation'] });
     },
   });
 }
@@ -56,6 +60,9 @@ export function useUpdateSalaryMutation() {
       salaryService.updateSalary(userId, data),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['salaries'] });
+      // Saving can change the payroll policy, which employee screens and calculations use
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.users.all });
+      queryClient.invalidateQueries({ queryKey: ['payroll-calculation'] });
     },
   });
 }

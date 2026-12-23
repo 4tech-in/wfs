@@ -2,16 +2,26 @@
 
 import * as React from "react"
 import { useCompanyDropdownInfiniteQuery } from "@/hooks/queries/use-company"
+import { useEmployeesDropdownInfiniteQuery } from "@/hooks/queries/use-employees-query"
 import { useCreateSalaryMutation, useSalariesQuery, useDeleteSalaryMutation, useUpdateSalaryMutation } from "@/hooks/queries/use-salary"
 import { SalaryType, SalaryPayload, SalaryListItem } from "@/types/salary"
 import { EmployeeDropdownItem } from "@/types/employee"
 import { CompanyListItem } from "@/types/company"
-import { Building2, Banknote, User, Loader2, Save, Plus, Calculator } from "lucide-react"
+import { Building2, Banknote, User, Loader2, Save, Plus, Calculator, FileText } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { InfiniteScrollSelect } from "@/components/ui/infinite-scroll-select"
 import { EmployeeMultiSelect } from "@/components/employee/employee-multi-select"
+import { PayrollPolicyDetails } from "@/components/dashboard/payroll-policy-details"
+import { usePayrollPoliciesQuery } from "@/hooks/queries/use-payroll-policies"
+import {
+    Select,
+    SelectContent,
+    SelectItem,
+    SelectTrigger,
+    SelectValue,
+} from "@/components/ui/select"
 import { cn } from "@/lib/utils"
 import { PaginationState } from "@tanstack/react-table"
 import { SalaryTable } from "./salary-table"
@@ -26,6 +36,10 @@ import {
     DialogTrigger,
 } from "@/components/ui/dialog"
 
+// Select options that are not a policy id
+const KEEP_POLICY = "keep"
+const NO_POLICY = "none"
+
 export default function EmployeeSalaryPage() {
     const [open, setOpen] = React.useState(false)
     const [calculateAllOpen, setCalculateAllOpen] = React.useState(false)
@@ -35,9 +49,11 @@ export default function EmployeeSalaryPage() {
     const debouncedSearch = useDebounce(search, 400)
     const [selectedEmployeeIds, setSelectedEmployeeIds] = React.useState<string[]>([])
     const [, setSelectedEmployees] = React.useState<EmployeeDropdownItem[]>([])
+    const [applyToAll, setApplyToAll] = React.useState(false)
     const [editingEmployee, setEditingEmployee] = React.useState<{ id: string, name: string, employeeId?: string } | null>(null)
     const [salaryType, setSalaryType] = React.useState<SalaryType>("monthly")
     const [rate, setRate] = React.useState<string>("")
+    const [policyChoice, setPolicyChoice] = React.useState<string>(KEEP_POLICY)
     const [editingSalary, setEditingSalary] = React.useState<string | null>(null)
     const [pagination, setPagination] = React.useState<PaginationState>({
         pageIndex: 0,
@@ -62,6 +78,22 @@ export default function EmployeeSalaryPage() {
         pagination.pageSize,
         debouncedSearch
     )
+
+    const { data: policiesData, isLoading: isPoliciesLoading } = usePayrollPoliciesQuery()
+    const policies = policiesData?.data || []
+    const selectedPolicy = policies.find(p => p._id === policyChoice)
+    const payrollPolicyId =
+        policyChoice === KEEP_POLICY ? undefined : policyChoice === NO_POLICY ? null : policyChoice
+
+    const isWholeCompany = !editingSalary && applyToAll && !!selectedCompany
+    const { data: companyEmployeesData, isFetching: isCountFetching } = useEmployeesDropdownInfiniteQuery(
+        { companyId: selectedCompany?.id },
+        isWholeCompany
+    )
+    const companyEmployeeCount = companyEmployeesData?.pages[0]?.pagination?.total
+    const hasTarget = isWholeCompany
+        ? !isCountFetching && !!companyEmployeeCount
+        : selectedEmployeeIds.length > 0
 
     const createSalaryMutation = useCreateSalaryMutation()
     const updateSalaryMutation = useUpdateSalaryMutation()
@@ -103,6 +135,7 @@ export default function EmployeeSalaryPage() {
         
         setSalaryType(type)
         setRate(rateValue)
+        setPolicyChoice(emp.payrollPolicyId?._id || NO_POLICY)
         setOpen(true)
     }
 
@@ -119,6 +152,7 @@ export default function EmployeeSalaryPage() {
                 monthlySalary: salaryType === "monthly" ? Number(rate) : undefined,
                 hourlyRate: salaryType === "hourly" ? Number(rate) : undefined,
                 dailyRate: salaryType === "daily" ? Number(rate) : undefined,
+                payrollPolicyId,
             }
 
             updateSalaryMutation.mutate({ userId: editingSalary, data: payload }, {
@@ -127,17 +161,24 @@ export default function EmployeeSalaryPage() {
                 }
             })
         } else {
-            if (selectedEmployeeIds.length === 0 || !rate) return
+            if (!hasTarget || !rate) return
+            if (isWholeCompany && !window.confirm(
+                `Set ${salaryType} salary ₹${Number(rate).toLocaleString()} for all ${companyEmployeeCount} employees of ${selectedCompany.name}?\n\n` +
+                `Policy: ${selectedPolicy?.name ?? (policyChoice === NO_POLICY ? "No policy" : "Keep current policy")}\n\n` +
+                "Any salary already set for these employees will be replaced."
+            )) return
 
             const payload: SalaryPayload = {
-                userIds: selectedEmployeeIds,
-                userId: selectedEmployeeIds[0],
+                ...(isWholeCompany
+                    ? { allEmployeesOfCompanyId: selectedCompany.id }
+                    : { userIds: selectedEmployeeIds, userId: selectedEmployeeIds[0] }),
                 hourly: salaryType === "hourly",
                 monthly: salaryType === "monthly",
                 daily: salaryType === "daily",
                 monthlySalary: salaryType === "monthly" ? Number(rate) : undefined,
                 hourlyRate: salaryType === "hourly" ? Number(rate) : undefined,
                 dailyRate: salaryType === "daily" ? Number(rate) : undefined,
+                payrollPolicyId,
             }
 
             createSalaryMutation.mutate(payload, {
@@ -150,9 +191,11 @@ export default function EmployeeSalaryPage() {
 
     const handleCloseDialog = () => {
         setRate("")
+        setPolicyChoice(KEEP_POLICY)
         setSelectedEmployeeIds([])
         setSelectedEmployees([])
         setSelectedCompany(null)
+        setApplyToAll(false)
         setEditingSalary(null)
         setEditingEmployee(null)
         setSalaryType("monthly")
@@ -216,16 +259,30 @@ export default function EmployeeSalaryPage() {
                             {/* Company Selection */}
                             {!editingSalary && (
                                 <div className="space-y-3">
-                                    <Label className="text-sm font-bold text-slate-700 flex items-center gap-2">
-                                        <Building2 className="h-4 w-4 text-slate-400" />
-                                        Select Company
-                                    </Label>
+                                    <div className="flex items-center justify-between">
+                                        <Label className="text-sm font-bold text-slate-700 flex items-center gap-2">
+                                            <Building2 className="h-4 w-4 text-slate-400" />
+                                            Company (optional)
+                                        </Label>
+                                        {selectedCompany && (
+                                            <button
+                                                type="button"
+                                                onClick={() => {
+                                                    setSelectedCompany(null)
+                                                    setApplyToAll(false)
+                                                }}
+                                                className="text-xs font-semibold text-indigo-600 hover:underline"
+                                            >
+                                                Show all companies
+                                            </button>
+                                        )}
+                                    </div>
                                     <InfiniteScrollSelect
                                         value={selectedCompany?.id}
                                         onValueChange={(val, item: CompanyListItem) => {
                                             setSelectedCompany({ id: val, name: item.name });
-                                            setSelectedEmployeeIds([]);
-                                            setSelectedEmployees([]);
+                                            // Default to the whole company, unless employees were already picked by hand
+                                            setApplyToAll(selectedEmployeeIds.length === 0);
                                         }}
                                         items={allCompanies}
                                         loadMore={fetchNextCompanies}
@@ -234,14 +291,52 @@ export default function EmployeeSalaryPage() {
                                         isLoading={isCompaniesLoading}
                                         getLabel={(item: CompanyListItem) => `${item.name}`}
                                         getValue={(item: CompanyListItem) => item._id}
-                                        placeholder="Filter by company..."
+                                        placeholder="All companies"
                                         onSearchChange={setCompanySearchTerm}
                                         className="h-12 rounded-xl border-slate-200"
                                     />
                                 </div>
                             )}
 
+                            {/* Whole company or chosen employees */}
+                            {!editingSalary && selectedCompany && (
+                                <div className="space-y-3">
+                                    <Label className="text-sm font-bold text-slate-700">Apply To</Label>
+                                    <div className="flex p-1 bg-slate-100 rounded-2xl w-full gap-1">
+                                        {[
+                                            { all: true, label: "All employees" },
+                                            { all: false, label: "Selected employees" },
+                                        ].map((option) => (
+                                            <button
+                                                key={option.label}
+                                                type="button"
+                                                aria-pressed={applyToAll === option.all}
+                                                onClick={() => setApplyToAll(option.all)}
+                                                className={cn(
+                                                    "flex-1 py-2.5 rounded-xl text-xs font-bold transition-all duration-200",
+                                                    applyToAll === option.all
+                                                        ? "bg-white text-indigo-600 shadow-sm"
+                                                        : "text-slate-500 hover:text-slate-700"
+                                                )}
+                                            >
+                                                {option.label}
+                                            </button>
+                                        ))}
+                                    </div>
+                                    {isWholeCompany && (
+                                        <p className="text-xs font-medium text-slate-600">
+                                            {isCountFetching
+                                                ? "Counting employees..."
+                                                : companyEmployeeCount
+                                                    ? `Applies to all ${companyEmployeeCount} employees of ${selectedCompany.name}. Salaries already set will be replaced.`
+                                                    : `No employees found in ${selectedCompany.name}.`}
+                                        </p>
+                                    )}
+                                </div>
+                            )}
+
                             {/* Employee Selection */}
+                            {!isWholeCompany && (
                             <div className="space-y-3">
                                 {editingSalary ? (
                                     <>
@@ -279,7 +374,6 @@ export default function EmployeeSalaryPage() {
                                             )}
                                         </div>
                                         <EmployeeMultiSelect
-                                            key={selectedCompany?.id || "no-company"}
                                             companyId={selectedCompany?.id}
                                             values={selectedEmployeeIds}
                                             onValuesChange={(vals, emps) => {
@@ -287,18 +381,13 @@ export default function EmployeeSalaryPage() {
                                                 setSelectedEmployees(emps)
                                             }}
                                             colorTheme="indigo"
-                                            placeholder={selectedCompany ? "Search and select employee(s)..." : "Please select a company first..."}
-                                            disabled={!selectedCompany}
+                                            placeholder={selectedCompany ? `Search employees in ${selectedCompany.name}...` : "Search employees in all companies..."}
                                             className="h-12 rounded-xl border-slate-200"
                                         />
-                                        {!selectedCompany && (
-                                            <p className="text-[10px] text-amber-500 font-bold uppercase italic mt-1">
-                                                Please select a company first.
-                                            </p>
-                                        )}
                                     </>
                                 )}
                             </div>
+                            )}
 
                             {/* Salary Type Selection */}
                             <div className="space-y-3">
@@ -352,10 +441,39 @@ export default function EmployeeSalaryPage() {
                                 </div>
                             </div>
 
+                            {/* Payroll Policy */}
+                            <div className="space-y-3">
+                                <Label htmlFor="payroll-policy" className="text-sm font-bold text-slate-700 flex items-center gap-2">
+                                    <FileText className="h-4 w-4 text-slate-400" />
+                                    Payroll Policy
+                                </Label>
+                                <Select value={policyChoice} onValueChange={(v) => v && setPolicyChoice(v)}>
+                                    <SelectTrigger id="payroll-policy" className="w-full h-12 rounded-xl border-slate-200">
+                                        <SelectValue placeholder={isPoliciesLoading ? "Loading policies..." : "Select policy"} />
+                                    </SelectTrigger>
+                                    <SelectContent>
+                                        {!editingSalary && (
+                                            <SelectItem value={KEEP_POLICY}>Keep current policy</SelectItem>
+                                        )}
+                                        <SelectItem value={NO_POLICY}>No policy</SelectItem>
+                                        {policies.map((p) => (
+                                            <SelectItem key={p._id} value={p._id}>{p.name}</SelectItem>
+                                        ))}
+                                    </SelectContent>
+                                </Select>
+                                {selectedPolicy && (
+                                    <PayrollPolicyDetails
+                                        policy={selectedPolicy}
+                                        salaryType={salaryType}
+                                        rate={Number(rate) || 0}
+                                    />
+                                )}
+                            </div>
+
                             <Button
                                 type="submit"
                                 disabled={
-                                    (editingSalary ? !rate : selectedEmployeeIds.length === 0 || !rate) ||
+                                    (editingSalary ? !rate : !hasTarget || !rate) ||
                                     createSalaryMutation.isPending || 
                                     updateSalaryMutation.isPending
                                 }
@@ -370,6 +488,8 @@ export default function EmployeeSalaryPage() {
                                     ? "Saving..." 
                                     : (editingSalary 
                                         ? "Update Compensation" 
+                                        : isWholeCompany
+                                            ? `Save for All Employees${companyEmployeeCount ? ` (${companyEmployeeCount})` : ""}`
                                         : selectedEmployeeIds.length > 1
                                             ? `Save Compensation (${selectedEmployeeIds.length} Employees)`
                                             : "Save Compensation")}

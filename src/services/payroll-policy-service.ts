@@ -16,7 +16,10 @@ export const payrollPolicyService = {
    */
   getAll: async (): Promise<PayrollPoliciesResponse> => {
     try {
-      return await apiClient.get<void, PayrollPoliciesResponse>('/payroll/policy');
+      return await apiClient.get<void, PayrollPoliciesResponse>('/payroll/policy', {
+        // The API returns only 10 by default, which hid older policies from dropdowns
+        params: { limit: 1000 }
+      });
     } catch (error: unknown) {
       toast.error('Failed to fetch payroll policies');
       throw error;

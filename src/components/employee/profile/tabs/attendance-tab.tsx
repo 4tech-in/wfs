@@ -239,7 +239,19 @@ export function AttendanceTab({ employeeId, onLeaveClick }: AttendanceTabProps) 
     const map: Record<string, Attendance> = {};
     attendanceData?.data?.forEach((item) => {
       const dateKey = getUtcDateKey(item.date);
-      if (dateKey) map[dateKey] = item;
+      if (!dateKey) return;
+      const existing = map[dateKey];
+      if (!existing) {
+        map[dateKey] = item;
+        return;
+      }
+      const itemHasActivity =
+        Boolean(item.punchIn) || Boolean(item.punchOut) || item.status !== "Absent";
+      const existingHasActivity =
+        Boolean(existing.punchIn) || Boolean(existing.punchOut) || existing.status !== "Absent";
+      if (itemHasActivity && !existingHasActivity) {
+        map[dateKey] = item;
+      }
     });
     return map;
   }, [attendanceData]);
@@ -269,110 +281,117 @@ export function AttendanceTab({ employeeId, onLeaveClick }: AttendanceTabProps) 
     [leaves]
   );
 
-  const stats = useMemo(() => {
-    let present = 0;
-    let absent = 0;
-    let late = 0;
-    let halfDay = 0;
-    let onLeave = 0;
-    let approvedLeaveDays = 0;
-    let pendingLeaveDays = 0;
-    let holiday = 0;
-    let weeklyOff = 0;
-    let overtimeHours = 0;
-
-    const todayEnd = endOfDay(new Date());
-    const daysInRange = eachDayOfInterval({
-      start: activeRange.start,
-      end: activeRange.end,
-    });
-
-    daysInRange.forEach((day) => {
+  const resolveDayDisplay = React.useCallback(
+    (day: Date, todayEnd: Date) => {
       const dateKey = format(day, "yyyy-MM-dd");
       const attendance = attendanceMap[dateKey];
       const activeLeave = getActiveLeaveForDay(day);
 
-      const hasRealAttendance =
+      const hasRealAttendance = Boolean(
         attendance &&
-        (Boolean(attendance.punchIn) ||
-          Boolean(attendance.punchOut) ||
-          (attendance.status !== "Absent" && attendance.status !== "On Leave"));
+          (Boolean(attendance.punchIn) ||
+            Boolean(attendance.punchOut) ||
+            (attendance.status !== "Absent" && attendance.status !== "On Leave"))
+      );
 
+      let resolvedStatus: AttendanceStatus | null = null;
       if (hasRealAttendance && attendance) {
-        if (attendance.status === "Present") present++;
-        else if (attendance.status === "Late") late++;
-        else if (attendance.status === "Half-Day") halfDay++;
-        else if (attendance.status === "Holiday") holiday++;
-        else if (attendance.status === "WeeklyOff") weeklyOff++;
-        overtimeHours += attendance.overtimeHours || 0;
+        resolvedStatus = attendance.status;
       } else if (activeLeave) {
-        onLeave++;
-        if (activeLeave.status === "Pending") pendingLeaveDays++;
-        else approvedLeaveDays++;
+        resolvedStatus = "On Leave";
       } else if (attendance) {
-        if (attendance.status === "On Leave") {
-          onLeave++;
-          approvedLeaveDays++;
-        } else if (attendance.status === "Absent") {
-          absent++;
-        } else if (attendance.status === "Holiday") {
-          holiday++;
-        } else if (attendance.status === "WeeklyOff") {
-          weeklyOff++;
-        }
-        overtimeHours += attendance.overtimeHours || 0;
+        resolvedStatus = attendance.status;
       } else if (day <= todayEnd) {
-        absent++;
+        resolvedStatus = "Absent";
       }
+
+      return {
+        attendance,
+        activeLeave,
+        hasRealAttendance,
+        resolvedStatus,
+      };
+    },
+    [attendanceMap, getActiveLeaveForDay]
+  );
+
+  const computeStatsForDays = React.useCallback(
+    (days: Date[]) => {
+      let present = 0;
+      let absent = 0;
+      let late = 0;
+      let halfDay = 0;
+      let onLeave = 0;
+      let approvedLeaveDays = 0;
+      let pendingLeaveDays = 0;
+      let holiday = 0;
+      let weeklyOff = 0;
+      let overtimeHours = 0;
+
+      const todayEnd = endOfDay(new Date());
+
+      days.forEach((day) => {
+        const { attendance, activeLeave, resolvedStatus } = resolveDayDisplay(
+          day,
+          todayEnd
+        );
+
+        if (attendance) {
+          overtimeHours += attendance.overtimeHours || 0;
+        }
+
+        if (resolvedStatus === "Present") present++;
+        else if (resolvedStatus === "Absent") absent++;
+        else if (resolvedStatus === "Late") late++;
+        else if (resolvedStatus === "Half-Day") halfDay++;
+        else if (resolvedStatus === "Holiday") holiday++;
+        else if (resolvedStatus === "WeeklyOff") weeklyOff++;
+        else if (resolvedStatus === "On Leave") {
+          onLeave++;
+          if (activeLeave?.status === "Pending") pendingLeaveDays++;
+          else approvedLeaveDays++;
+        }
+      });
+
+      return {
+        present,
+        absent,
+        late,
+        halfDay,
+        onLeave,
+        approvedLeaveDays,
+        pendingLeaveDays,
+        holiday,
+        weeklyOff,
+        overtimeHours: Number(overtimeHours.toFixed(2)),
+      };
+    },
+    [resolveDayDisplay]
+  );
+
+  const stats = useMemo(() => {
+    const daysInRange = eachDayOfInterval({
+      start: activeRange.start,
+      end: activeRange.end,
     });
+    return computeStatsForDays(daysInRange);
+  }, [activeRange, computeStatsForDays]);
 
-    return {
-      present,
-      absent,
-      late,
-      halfDay,
-      onLeave,
-      approvedLeaveDays,
-      pendingLeaveDays,
-      holiday,
-      weeklyOff,
-      overtimeHours: Number(overtimeHours.toFixed(2)),
-    };
-  }, [activeRange, attendanceMap, getActiveLeaveForDay]);
-
-  const computeMonthMiniStats = (monthDate: Date) => {
-    const start = startOfMonth(monthDate);
-    const end = endOfMonth(monthDate);
-    const effectiveStart = start < activeRange.start ? activeRange.start : start;
-    const effectiveEnd = end > activeRange.end ? activeRange.end : end;
-    if (effectiveStart > effectiveEnd) {
-      return { present: 0, absent: 0, onLeave: 0 };
-    }
-    const todayEnd = endOfDay(new Date());
-    let present = 0;
-    let absent = 0;
-    let onLeave = 0;
-
-    eachDayOfInterval({ start: effectiveStart, end: effectiveEnd }).forEach((day) => {
-      const key = format(day, "yyyy-MM-dd");
-      const att = attendanceMap[key];
-      const activeLeave = getActiveLeaveForDay(day);
-      const hasReal =
-        att &&
-        (Boolean(att.punchIn) ||
-          Boolean(att.punchOut) ||
-          (att.status !== "Absent" && att.status !== "On Leave"));
-
-      if (hasReal && att) {
-        if (att.status === "Present" || att.status === "Late") present++;
-      } else if (activeLeave || att?.status === "On Leave") {
-        onLeave++;
-      } else if (att?.status === "Absent" || (!att && day <= todayEnd)) {
-        absent++;
+  const computeMonthMiniStats = React.useCallback(
+    (monthDate: Date) => {
+      const start = startOfMonth(monthDate);
+      const end = endOfMonth(monthDate);
+      const effectiveStart = start < activeRange.start ? activeRange.start : start;
+      const effectiveEnd = end > activeRange.end ? activeRange.end : end;
+      if (effectiveStart > effectiveEnd) {
+        return computeStatsForDays([]);
       }
-    });
-    return { present, absent, onLeave };
-  };
+      return computeStatsForDays(
+        eachDayOfInterval({ start: effectiveStart, end: effectiveEnd })
+      );
+    },
+    [activeRange, computeStatsForDays]
+  );
 
   const twoMonthStartDate = subMonths(currentDate, 1);
 
@@ -684,7 +703,7 @@ export function AttendanceTab({ employeeId, onLeaveClick }: AttendanceTabProps) 
                       {format(monthDate, "MMMM yyyy")}
                     </h3>
                   </div>
-                  <div className="flex items-center gap-3 text-[11px] font-bold">
+                  <div className="flex flex-wrap items-center gap-2 text-[11px] font-bold">
                     <span className="px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-600 border border-emerald-100">
                       Present: {mini.present}
                     </span>
@@ -694,6 +713,21 @@ export function AttendanceTab({ employeeId, onLeaveClick }: AttendanceTabProps) 
                     <span className="px-2.5 py-1 rounded-lg bg-blue-50 text-blue-600 border border-blue-100">
                       On Leave: {mini.onLeave}
                     </span>
+                    {mini.halfDay > 0 && (
+                      <span className="px-2.5 py-1 rounded-lg bg-orange-50 text-orange-600 border border-orange-100">
+                        Half-Day: {mini.halfDay}
+                      </span>
+                    )}
+                    {mini.late > 0 && (
+                      <span className="px-2.5 py-1 rounded-lg bg-amber-50 text-amber-600 border border-amber-100">
+                        Late: {mini.late}
+                      </span>
+                    )}
+                    {(mini.holiday + mini.weeklyOff) > 0 && (
+                      <span className="px-2.5 py-1 rounded-lg bg-violet-50 text-violet-600 border border-violet-100">
+                        Holiday/Off: {mini.holiday + mini.weeklyOff}
+                      </span>
+                    )}
                   </div>
                 </div>
               )}
@@ -721,8 +755,6 @@ export function AttendanceTab({ employeeId, onLeaveClick }: AttendanceTabProps) 
                       </div>
                     ))
                   : calendarDays.map((day, idx) => {
-                      const dateKey = format(day, "yyyy-MM-dd");
-                      const attendance = attendanceMap[dateKey];
                       const isCurrentMonth = isSameMonth(day, monthDate);
                       const isInCustomRange =
                         viewMode !== "custom" ||
@@ -732,17 +764,16 @@ export function AttendanceTab({ employeeId, onLeaveClick }: AttendanceTabProps) 
                         });
                       const isActiveCell = isCurrentMonth && isInCustomRange;
                       const isToday = isSameDay(day, new Date());
-                      const activeLeave = getActiveLeaveForDay(day);
+                      const todayEnd = endOfDay(new Date());
+                      const {
+                        attendance,
+                        activeLeave,
+                        hasRealAttendance,
+                        resolvedStatus,
+                      } = resolveDayDisplay(day, todayEnd);
 
-                      const hasRealAttendance =
-                        attendance &&
-                        (Boolean(attendance.punchIn) ||
-                          Boolean(attendance.punchOut) ||
-                          (attendance.status !== "Absent" &&
-                            attendance.status !== "On Leave"));
-
-                      const StatusIcon = attendance
-                        ? statusIcons[attendance.status]
+                      const StatusIcon = resolvedStatus
+                        ? statusIcons[resolvedStatus]
                         : null;
 
                       return (
@@ -828,41 +859,24 @@ export function AttendanceTab({ employeeId, onLeaveClick }: AttendanceTabProps) 
                                 />
                               )}
                             </div>
-                          ) : activeLeave ? (
+                          ) : resolvedStatus === "On Leave" && activeLeave ? (
                             <LeaveCellBadge
                               leave={activeLeave}
                               onClick={onLeaveClick}
                             />
-                          ) : attendance ? (
+                          ) : resolvedStatus && (isActiveCell || attendance) ? (
                             <div className="flex flex-col gap-2">
                               <div
                                 className={cn(
                                   "flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-[10px] font-bold uppercase tracking-tight",
-                                  statusColors[
-                                    attendance.status as AttendanceStatus
-                                  ]
+                                  statusColors[resolvedStatus]
                                 )}
                               >
                                 {StatusIcon && <StatusIcon className="h-3 w-3" />}
-                                {attendance.status}
+                                {resolvedStatus}
                               </div>
                             </div>
-                          ) : (
-                            isActiveCell &&
-                            day <= endOfDay(new Date()) && (
-                              <div className="flex flex-col gap-2">
-                                <div
-                                  className={cn(
-                                    "flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-[10px] font-bold uppercase tracking-tight",
-                                    statusColors["Absent"]
-                                  )}
-                                >
-                                  <XCircle className="h-3 w-3" />
-                                  Absent
-                                </div>
-                              </div>
-                            )
-                          )}
+                          ) : null}
                         </div>
                       );
                     })}

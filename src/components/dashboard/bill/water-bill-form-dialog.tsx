@@ -233,6 +233,10 @@ export function WaterBillFormDialog({
     accountNames,
     saveAccountName,
     saveAccount,
+    renameAccountName,
+    deleteAccountName,
+    renameAccountNumber,
+    deleteAccountNumber,
     getAccountNumbers,
   } = useSavedBillAccounts()
 
@@ -315,7 +319,7 @@ export function WaterBillFormDialog({
       } else {
         await uploadMutation.mutateAsync(data)
       }
-      saveAccount(acctName, accountNumber)
+      await saveAccount(acctName, accountNumber)
       toast.success(recordId ? "Water bill updated successfully!" : "Water bill saved successfully!")
       setOpen(false)
       form.reset(recordId ? values : undefined)
@@ -347,9 +351,13 @@ export function WaterBillFormDialog({
     form.setValue("billTo", "")
   }
 
-  const saveDropdownValue = (value: string, save: (value: string) => boolean, label: string) => {
-    if (save(value)) toast.success(`${label} saved`)
-    else toast.error(`Enter ${label.toLowerCase()}`)
+  const saveDropdownValue = async (
+    value: string,
+    save: (value: string) => Promise<boolean>,
+    label: string
+  ) => {
+    if (await save(value)) toast.success(`${label} saved`)
+    else toast.error(`Failed to save ${label.toLowerCase()}`)
   }
 
   return (
@@ -403,6 +411,21 @@ export function WaterBillFormDialog({
                             form.clearErrors("accountNumber")
                           }}
                           onSave={(value) => saveDropdownValue(value, saveAccountName, "Account name")}
+                          onEdit={async (oldValue, newValue) => {
+                            if (await renameAccountName(oldValue, newValue)) {
+                              toast.success("Account name updated")
+                            } else {
+                              toast.error("Failed to update account name")
+                            }
+                          }}
+                          onDelete={async (value) => {
+                            if (await deleteAccountName(value)) {
+                              form.setValue("accountNumber", "", { shouldValidate: false })
+                              toast.success("Account name deleted")
+                            } else {
+                              toast.error("Failed to delete account name")
+                            }
+                          }}
                         />
                         <FormMessage />
                       </FormItem>
@@ -421,11 +444,25 @@ export function WaterBillFormDialog({
                           inputClassName={inputClass}
                           disabled={!watchedAccountName?.trim()}
                           onChange={field.onChange}
-                          onSave={(value) => {
-                            if (saveAccount(watchedAccountName || "", value)) {
+                          onSave={async (value) => {
+                            if (await saveAccount(watchedAccountName || "", value)) {
                               toast.success("Connection ID saved")
                             } else {
                               toast.error("Select or enter an account name first")
+                            }
+                          }}
+                          onEdit={async (oldValue, newValue) => {
+                            if (await renameAccountNumber(watchedAccountName || "", oldValue, newValue)) {
+                              toast.success("Connection ID updated")
+                            } else {
+                              toast.error("Failed to update connection ID")
+                            }
+                          }}
+                          onDelete={async (value) => {
+                            if (await deleteAccountNumber(watchedAccountName || "", value)) {
+                              toast.success("Connection ID deleted")
+                            } else {
+                              toast.error("Failed to delete connection ID")
                             }
                           }}
                         />

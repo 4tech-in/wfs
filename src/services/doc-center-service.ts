@@ -156,6 +156,67 @@ export const docCenterService = {
       throw error;
     }
   },
+
+  getSavedBillAccounts: async (): Promise<{
+    success: boolean;
+    names: string[];
+    numbers: string[];
+    accounts: Array<{ _id?: string; name: string; number: string }>;
+  }> => {
+    return await apiClient.get('/doccenter/accounts');
+  },
+
+  saveBillAccount: async (payload: {
+    name?: string;
+    number?: string;
+    names?: string[];
+    accounts?: Array<{ name: string; number?: string }>;
+  }) => {
+    return await apiClient.post<typeof payload, {
+      success: boolean;
+      names: string[];
+      numbers: string[];
+      accounts: Array<{ _id?: string; name: string; number: string }>;
+    }>('/doccenter/accounts', payload);
+  },
+
+  renameSavedBillAccountName: async (oldName: string, newName: string) => {
+    return await apiClient.patch<{ oldName: string; newName: string }, {
+      success: boolean;
+      updatedBillsCount?: number;
+      names: string[];
+      numbers: string[];
+      accounts: Array<{ _id?: string; name: string; number: string }>;
+    }>('/doccenter/accounts/name', { oldName, newName });
+  },
+
+  deleteSavedBillAccountName: async (name: string) => {
+    return await apiClient.delete<void, {
+      success: boolean;
+      names: string[];
+      numbers: string[];
+      accounts: Array<{ _id?: string; name: string; number: string }>;
+    }>('/doccenter/accounts/name', { data: { name } });
+  },
+
+  renameSavedBillAccountNumber: async (accountName: string, oldNumber: string, newNumber: string) => {
+    return await apiClient.patch<{ accountName: string; oldNumber: string; newNumber: string }, {
+      success: boolean;
+      updatedBillsCount?: number;
+      names: string[];
+      numbers: string[];
+      accounts: Array<{ _id?: string; name: string; number: string }>;
+    }>('/doccenter/accounts/number', { accountName, oldNumber, newNumber });
+  },
+
+  deleteSavedBillAccountNumber: async (accountName: string, number: string) => {
+    return await apiClient.delete<void, {
+      success: boolean;
+      names: string[];
+      numbers: string[];
+      accounts: Array<{ _id?: string; name: string; number: string }>;
+    }>('/doccenter/accounts/number', { data: { accountName, number } });
+  },
 };
 
 export default docCenterService;

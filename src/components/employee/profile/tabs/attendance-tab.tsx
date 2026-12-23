@@ -30,8 +30,6 @@ import {
   ChevronDown,
   Calendar as CalendarIcon,
   CalendarDays,
-  FileText,
-  ArrowUpRight,
 } from "lucide-react";
 import { useMonthlyAttendanceQuery } from "@/hooks/queries/use-attendance";
 import { useEmployeeLeavesQuery } from "@/hooks/queries/use-leave";
@@ -56,6 +54,7 @@ import {
 
 interface AttendanceTabProps {
   employeeId: string;
+  joiningDate?: string;
   onLeaveClick?: () => void;
 }
 
@@ -109,6 +108,22 @@ const parseUtcDateToLocal = (dateStr: string): Date => {
   return new Date(dateStr);
 };
 
+const normalizeAttendanceStatus = (
+  att: Pick<Attendance, "status" | "punchIn" | "punchOut">
+): AttendanceStatus => {
+  const lower = String(att.status || "").trim().toLowerCase();
+  if (lower === "present") return "Present";
+  if (lower === "absent") return "Absent";
+  if (lower === "late") return "Late";
+  if (lower === "half-day" || lower === "half day" || lower === "halfday") return "Half-Day";
+  if (lower === "on leave" || lower === "onleave" || lower === "leave") return "On Leave";
+  if (lower === "weeklyoff" || lower === "weekly off" || lower === "week off" || lower === "weekly_off") return "WeeklyOff";
+  if (lower === "holiday") return "Holiday";
+  if (att.punchIn && att.punchOut) return "Present";
+  if (att.punchIn) return "Half-Day";
+  return "Absent";
+};
+
 const statusColors: Record<AttendanceStatus, string> = {
   Present: "bg-emerald-50 text-emerald-600 border-emerald-100",
   Absent: "bg-rose-50 text-rose-600 border-rose-100",
@@ -144,22 +159,41 @@ const monthsList = [
   "December",
 ];
 
-export function AttendanceTab({ employeeId, onLeaveClick }: AttendanceTabProps) {
+export function AttendanceTab({ employeeId, joiningDate, onLeaveClick }: AttendanceTabProps) {
   const [viewMode, setViewMode] = useState<ViewMode>("1-month");
   const [currentDate, setCurrentDate] = useState(new Date());
   const [customFrom, setCustomFrom] = useState<Date>(() =>
     startOfMonth(subMonths(new Date(), 1))
   );
   const [customTo, setCustomTo] = useState<Date>(() => endOfMonth(new Date()));
+  const [fromPopoverOpen, setFromPopoverOpen] = useState(false);
+  const [toPopoverOpen, setToPopoverOpen] = useState(false);
 
   const monthStr = (currentDate.getMonth() + 1).toString().padStart(2, "0");
   const yearStr = currentDate.getFullYear().toString();
   const monthsCount = viewMode === "2-months" ? 2 : 1;
 
+  const activeRange = useMemo(() => {
+    if (viewMode === "custom") {
+      const start = customFrom <= customTo ? startOfDay(customFrom) : startOfDay(customTo);
+      const end = customFrom <= customTo ? endOfDay(customTo) : endOfDay(customFrom);
+      return { start, end };
+    }
+    if (viewMode === "2-months") {
+      const start = startOfMonth(subMonths(currentDate, 1));
+      const end = endOfMonth(currentDate);
+      return { start, end };
+    }
+    return {
+      start: startOfMonth(currentDate),
+      end: endOfMonth(currentDate),
+    };
+  }, [viewMode, currentDate, customFrom, customTo]);
+
   const customFromStr =
-    viewMode === "custom" ? format(customFrom, "yyyy-MM-dd") : undefined;
+    viewMode === "custom" ? format(activeRange.start, "yyyy-MM-dd") : undefined;
   const customToStr =
-    viewMode === "custom" ? format(customTo, "yyyy-MM-dd") : undefined;
+    viewMode === "custom" ? format(activeRange.end, "yyyy-MM-dd") : undefined;
 
   const { data: attendanceData, isLoading: isAttendanceLoading } =
     useMonthlyAttendanceQuery(
@@ -182,23 +216,6 @@ export function AttendanceTab({ employeeId, onLeaveClick }: AttendanceTabProps) 
     );
 
   const isLoading = isAttendanceLoading || isLeavesLoading;
-
-  const activeRange = useMemo(() => {
-    if (viewMode === "custom") {
-      const start = customFrom <= customTo ? startOfDay(customFrom) : startOfDay(customTo);
-      const end = customFrom <= customTo ? endOfDay(customTo) : endOfDay(customFrom);
-      return { start, end };
-    }
-    if (viewMode === "2-months") {
-      const start = startOfMonth(subMonths(currentDate, 1));
-      const end = endOfMonth(currentDate);
-      return { start, end };
-    }
-    return {
-      start: startOfMonth(currentDate),
-      end: endOfMonth(currentDate),
-    };
-  }, [viewMode, currentDate, customFrom, customTo]);
 
   const displayMonths = useMemo(() => {
     return eachMonthOfInterval({
@@ -240,17 +257,25 @@ export function AttendanceTab({ employeeId, onLeaveClick }: AttendanceTabProps) 
     attendanceData?.data?.forEach((item) => {
       const dateKey = getUtcDateKey(item.date);
       if (!dateKey) return;
+      const normalizedItem: Attendance = {
+        ...item,
+        status: normalizeAttendanceStatus(item),
+      };
       const existing = map[dateKey];
       if (!existing) {
-        map[dateKey] = item;
+        map[dateKey] = normalizedItem;
         return;
       }
       const itemHasActivity =
-        Boolean(item.punchIn) || Boolean(item.punchOut) || item.status !== "Absent";
+        Boolean(normalizedItem.punchIn) ||
+        Boolean(normalizedItem.punchOut) ||
+        normalizedItem.status !== "Absent";
       const existingHasActivity =
-        Boolean(existing.punchIn) || Boolean(existing.punchOut) || existing.status !== "Absent";
+        Boolean(existing.punchIn) ||
+        Boolean(existing.punchOut) ||
+        existing.status !== "Absent";
       if (itemHasActivity && !existingHasActivity) {
-        map[dateKey] = item;
+        map[dateKey] = normalizedItem;
       }
     });
     return map;
@@ -281,10 +306,30 @@ export function AttendanceTab({ employeeId, onLeaveClick }: AttendanceTabProps) 
     [leaves]
   );
 
+  const joiningKey = joiningDate ? getUtcDateKey(joiningDate) : "";
+
   const resolveDayDisplay = React.useCallback(
     (day: Date, todayEnd: Date) => {
       const dateKey = format(day, "yyyy-MM-dd");
       const attendance = attendanceMap[dateKey];
+
+      // Before joining, a day counts only if work was actually recorded on it
+      const hasWork = Boolean(
+        attendance &&
+          (attendance.punchIn ||
+            attendance.punchOut ||
+            ["Present", "Late", "Half-Day"].includes(attendance.status))
+      );
+      if (joiningKey && dateKey < joiningKey && !hasWork) {
+        return {
+          attendance: undefined,
+          activeLeave: undefined,
+          hasRealAttendance: false,
+          resolvedStatus: null,
+          isBeforeJoining: true,
+        };
+      }
+
       const activeLeave = getActiveLeaveForDay(day);
 
       const hasRealAttendance = Boolean(
@@ -310,9 +355,10 @@ export function AttendanceTab({ employeeId, onLeaveClick }: AttendanceTabProps) 
         activeLeave,
         hasRealAttendance,
         resolvedStatus,
+        isBeforeJoining: false,
       };
     },
-    [attendanceMap, getActiveLeaveForDay]
+    [attendanceMap, getActiveLeaveForDay, joiningKey]
   );
 
   const computeStatsForDays = React.useCallback(
@@ -395,6 +441,15 @@ export function AttendanceTab({ employeeId, onLeaveClick }: AttendanceTabProps) 
 
   const twoMonthStartDate = subMonths(currentDate, 1);
 
+  // Per-month split shown under each combined total (kept to 3 months so it fits the card)
+  const monthlyBreakdown =
+    displayMonths.length > 1 && displayMonths.length <= 3
+      ? displayMonths.map((monthDate) => ({
+          label: format(monthDate, "MMM"),
+          stats: computeMonthMiniStats(monthDate),
+        }))
+      : [];
+
   return (
     <div className="p-8 bg-slate-50/50 min-h-[600px] flex flex-col gap-6">
       {/* Calendar Header */}
@@ -407,21 +462,34 @@ export function AttendanceTab({ employeeId, onLeaveClick }: AttendanceTabProps) 
                   <span className="text-[10px] font-black uppercase tracking-widest text-slate-400 mb-1">
                     From Date
                   </span>
-                  <Popover>
+                  <Popover open={fromPopoverOpen} onOpenChange={setFromPopoverOpen}>
                     <PopoverTrigger asChild>
                       <Button
                         variant="outline"
                         className="h-10 rounded-xl border-slate-200 font-bold text-sm gap-2"
                       >
                         <CalendarIcon className="h-4 w-4 text-[#2eb88a]" />
-                        {format(customFrom, "dd MMM yyyy")}
+                        {format(activeRange.start, "dd MMM yyyy")}
                       </Button>
                     </PopoverTrigger>
                     <PopoverContent className="w-auto p-0 rounded-2xl" align="start">
                       <Calendar
                         mode="single"
-                        selected={customFrom}
-                        onSelect={(d) => d && setCustomFrom(d)}
+                        captionLayout="dropdown"
+                        defaultMonth={activeRange.start}
+                        selected={activeRange.start}
+                        onSelect={(d) => {
+                          if (!d) return;
+                          if (d > activeRange.end) {
+                            setCustomFrom(activeRange.end);
+                            setCustomTo(d);
+                          } else {
+                            setCustomFrom(d);
+                          }
+                          setFromPopoverOpen(false);
+                        }}
+                        startMonth={new Date(2000, 0)}
+                        endMonth={new Date(new Date().getFullYear() + 5, 11)}
                         initialFocus
                       />
                     </PopoverContent>
@@ -434,21 +502,34 @@ export function AttendanceTab({ employeeId, onLeaveClick }: AttendanceTabProps) 
                   <span className="text-[10px] font-black uppercase tracking-widest text-slate-400 mb-1">
                     To Date
                   </span>
-                  <Popover>
+                  <Popover open={toPopoverOpen} onOpenChange={setToPopoverOpen}>
                     <PopoverTrigger asChild>
                       <Button
                         variant="outline"
                         className="h-10 rounded-xl border-slate-200 font-bold text-sm gap-2"
                       >
                         <CalendarIcon className="h-4 w-4 text-[#2eb88a]" />
-                        {format(customTo, "dd MMM yyyy")}
+                        {format(activeRange.end, "dd MMM yyyy")}
                       </Button>
                     </PopoverTrigger>
                     <PopoverContent className="w-auto p-0 rounded-2xl" align="start">
                       <Calendar
                         mode="single"
-                        selected={customTo}
-                        onSelect={(d) => d && setCustomTo(d)}
+                        captionLayout="dropdown"
+                        defaultMonth={activeRange.end}
+                        selected={activeRange.end}
+                        onSelect={(d) => {
+                          if (!d) return;
+                          if (d < activeRange.start) {
+                            setCustomTo(activeRange.start);
+                            setCustomFrom(d);
+                          } else {
+                            setCustomTo(d);
+                          }
+                          setToPopoverOpen(false);
+                        }}
+                        startMonth={new Date(2000, 0)}
+                        endMonth={new Date(new Date().getFullYear() + 5, 11)}
                         initialFocus
                       />
                     </PopoverContent>
@@ -588,11 +669,23 @@ export function AttendanceTab({ employeeId, onLeaveClick }: AttendanceTabProps) 
       </div>
 
       {/* Quick Stats */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-4">
+      <div className="flex flex-col gap-2">
+        {viewMode !== "1-month" && (
+          <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+            <span className="text-[11px] font-black uppercase tracking-widest text-slate-500">
+              Combined Total ({format(activeRange.start, "dd MMM yyyy")} – {format(activeRange.end, "dd MMM yyyy")})
+            </span>
+            <span className="text-[11px] font-semibold text-slate-400">
+              Each month&apos;s individual count is shown in its calendar header below
+            </span>
+          </div>
+        )}
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-4">
         {[
           {
             label: "Present",
             value: stats.present,
+            getValue: (s: typeof stats) => s.present,
             sub: stats.overtimeHours > 0 ? `+${stats.overtimeHours}h OT` : undefined,
             color: "text-emerald-600",
             bg: "bg-emerald-50",
@@ -601,6 +694,7 @@ export function AttendanceTab({ employeeId, onLeaveClick }: AttendanceTabProps) 
           {
             label: "Absent",
             value: stats.absent,
+            getValue: (s: typeof stats) => s.absent,
             color: "text-rose-600",
             bg: "bg-rose-50",
             icon: XCircle,
@@ -608,6 +702,7 @@ export function AttendanceTab({ employeeId, onLeaveClick }: AttendanceTabProps) 
           {
             label: "On Leave",
             value: stats.onLeave,
+            getValue: (s: typeof stats) => s.onLeave,
             sub:
               stats.pendingLeaveDays > 0
                 ? `${stats.approvedLeaveDays} Appr · ${stats.pendingLeaveDays} Pend`
@@ -622,6 +717,7 @@ export function AttendanceTab({ employeeId, onLeaveClick }: AttendanceTabProps) 
           {
             label: "Half-Day",
             value: stats.halfDay,
+            getValue: (s: typeof stats) => s.halfDay,
             color: "text-orange-600",
             bg: "bg-orange-50",
             icon: AlertCircle,
@@ -629,6 +725,7 @@ export function AttendanceTab({ employeeId, onLeaveClick }: AttendanceTabProps) 
           {
             label: "Holiday / Off",
             value: stats.holiday + stats.weeklyOff,
+            getValue: (s: typeof stats) => s.holiday + s.weeklyOff,
             sub:
               stats.weeklyOff > 0
                 ? `${stats.holiday} Hol · ${stats.weeklyOff} Off`
@@ -640,6 +737,7 @@ export function AttendanceTab({ employeeId, onLeaveClick }: AttendanceTabProps) 
           {
             label: "Late",
             value: stats.late,
+            getValue: (s: typeof stats) => s.late,
             color: "text-amber-600",
             bg: "bg-amber-50",
             icon: Clock,
@@ -660,6 +758,13 @@ export function AttendanceTab({ employeeId, onLeaveClick }: AttendanceTabProps) 
               <p className={cn("text-xl font-black mt-1", stat.color)}>
                 {stat.value}
               </p>
+              {monthlyBreakdown.length > 0 && (
+                <p className="text-[10px] font-bold text-slate-500 mt-0.5">
+                  {monthlyBreakdown
+                    .map((m) => `${m.label} ${stat.getValue(m.stats)}`)
+                    .join(" + ")}
+                </p>
+              )}
               {stat.sub && (
                 <p className="text-[10px] font-bold text-slate-400 mt-0.5">
                   {stat.sub}
@@ -677,6 +782,7 @@ export function AttendanceTab({ employeeId, onLeaveClick }: AttendanceTabProps) 
             </div>
           </div>
         ))}
+        </div>
       </div>
 
       {/* Calendar Grids (1 or multiple months) */}
@@ -694,14 +800,17 @@ export function AttendanceTab({ employeeId, onLeaveClick }: AttendanceTabProps) 
               key={format(monthDate, "yyyy-MM")}
               className="bg-white rounded-2xl border shadow-sm overflow-hidden flex flex-col"
             >
-              {/* Show per-month banner when viewing multiple months */}
-              {displayMonths.length > 1 && (
+              {/* Show per-month banner when viewing multiple months or custom range */}
+              {(displayMonths.length > 1 || viewMode === "custom") && (
                 <div className="px-6 py-4 border-b bg-slate-50/70 flex flex-wrap items-center justify-between gap-3">
                   <div className="flex items-center gap-2.5">
                     <CalendarIcon className="h-4 w-4 text-[#2eb88a]" />
                     <h3 className="text-base font-bold text-slate-800">
                       {format(monthDate, "MMMM yyyy")}
                     </h3>
+                    <span className="text-[11px] font-semibold text-slate-400">
+                      (This month only)
+                    </span>
                   </div>
                   <div className="flex flex-wrap items-center gap-2 text-[11px] font-bold">
                     <span className="px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-600 border border-emerald-100">
@@ -770,6 +879,7 @@ export function AttendanceTab({ employeeId, onLeaveClick }: AttendanceTabProps) 
                         activeLeave,
                         hasRealAttendance,
                         resolvedStatus,
+                        isBeforeJoining,
                       } = resolveDayDisplay(day, todayEnd);
 
                       const StatusIcon = resolvedStatus
@@ -805,77 +915,83 @@ export function AttendanceTab({ employeeId, onLeaveClick }: AttendanceTabProps) 
                             )}
                           </div>
 
-                          {hasRealAttendance && attendance ? (
-                            <div className="flex flex-col gap-2">
-                              <div
-                                className={cn(
-                                  "flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-[10px] font-bold uppercase tracking-tight",
-                                  statusColors[
-                                    attendance.status as AttendanceStatus
-                                  ]
-                                )}
-                              >
-                                {StatusIcon && <StatusIcon className="h-3 w-3" />}
-                                {attendance.status}
-                              </div>
+                          {isActiveCell ? (
+                            hasRealAttendance && attendance ? (
+                              <div className="flex flex-col gap-2">
+                                <div
+                                  className={cn(
+                                    "flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-[10px] font-bold uppercase tracking-tight",
+                                    statusColors[
+                                      attendance.status as AttendanceStatus
+                                    ]
+                                  )}
+                                >
+                                  {StatusIcon && <StatusIcon className="h-3 w-3" />}
+                                  {attendance.status}
+                                </div>
 
-                              {attendance.punchIn && (
-                                <div className="flex flex-col gap-1 px-1">
-                                  <div className="flex items-center justify-between text-[10px] font-bold">
-                                    <span className="text-slate-400 uppercase tracking-tighter">
-                                      In:
-                                    </span>
-                                    <span className="text-slate-700">
-                                      {formatTimeTo12Hr(attendance.punchIn)}
-                                    </span>
-                                  </div>
-                                  {attendance.punchOut ? (
+                                {attendance.punchIn && (
+                                  <div className="flex flex-col gap-1 px-1">
                                     <div className="flex items-center justify-between text-[10px] font-bold">
                                       <span className="text-slate-400 uppercase tracking-tighter">
-                                        Out:
+                                        In:
                                       </span>
                                       <span className="text-slate-700">
-                                        {formatTimeTo12Hr(attendance.punchOut)}
+                                        {formatTimeTo12Hr(attendance.punchIn)}
                                       </span>
                                     </div>
-                                  ) : (
-                                    <div className="flex items-center justify-between text-[10px] font-bold">
-                                      <span className="text-slate-400 uppercase tracking-tighter">
-                                        Out:
-                                      </span>
-                                      <span className="text-amber-500 animate-pulse italic">
-                                        — Missed
-                                      </span>
-                                    </div>
-                                  )}
-                                </div>
-                              )}
-
-                              {activeLeave && (
-                                <LeaveCellBadge
-                                  leave={activeLeave}
-                                  onClick={onLeaveClick}
-                                  compact
-                                />
-                              )}
-                            </div>
-                          ) : resolvedStatus === "On Leave" && activeLeave ? (
-                            <LeaveCellBadge
-                              leave={activeLeave}
-                              onClick={onLeaveClick}
-                            />
-                          ) : resolvedStatus && (isActiveCell || attendance) ? (
-                            <div className="flex flex-col gap-2">
-                              <div
-                                className={cn(
-                                  "flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-[10px] font-bold uppercase tracking-tight",
-                                  statusColors[resolvedStatus]
+                                    {attendance.punchOut ? (
+                                      <div className="flex items-center justify-between text-[10px] font-bold">
+                                        <span className="text-slate-400 uppercase tracking-tighter">
+                                          Out:
+                                        </span>
+                                        <span className="text-slate-700">
+                                          {formatTimeTo12Hr(attendance.punchOut)}
+                                        </span>
+                                      </div>
+                                    ) : (
+                                      <div className="flex items-center justify-between text-[10px] font-bold">
+                                        <span className="text-slate-400 uppercase tracking-tighter">
+                                          Out:
+                                        </span>
+                                        <span className="text-amber-500 animate-pulse italic">
+                                          — Missed
+                                        </span>
+                                      </div>
+                                    )}
+                                  </div>
                                 )}
-                              >
-                                {StatusIcon && <StatusIcon className="h-3 w-3" />}
-                                {resolvedStatus}
+
+                                {activeLeave && (
+                                  <LeaveCellBadge
+                                    leave={activeLeave}
+                                    onClick={onLeaveClick}
+                                    compact
+                                  />
+                                )}
                               </div>
-                            </div>
+                            ) : resolvedStatus === "On Leave" && activeLeave ? (
+                              <LeaveCellBadge
+                                leave={activeLeave}
+                                onClick={onLeaveClick}
+                              />
+                            ) : resolvedStatus ? (
+                              <div className="flex flex-col gap-2">
+                                <div
+                                  className={cn(
+                                    "flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-[10px] font-bold uppercase tracking-tight",
+                                    statusColors[resolvedStatus]
+                                  )}
+                                >
+                                  {StatusIcon && <StatusIcon className="h-3 w-3" />}
+                                  {resolvedStatus}
+                                </div>
+                              </div>
+                            ) : isBeforeJoining ? (
+                              <span className="px-1 text-[10px] font-bold text-slate-400">
+                                Not joined yet
+                              </span>
+                            ) : null
                           ) : null}
                         </div>
                       );
@@ -884,94 +1000,6 @@ export function AttendanceTab({ employeeId, onLeaveClick }: AttendanceTabProps) 
             </div>
           );
         })}
-      </div>
-
-      {/* Leaves Summary Section for Selected Period */}
-      <div className="bg-white rounded-2xl border shadow-sm p-6 flex flex-col gap-4">
-        <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-100">
-          <div className="flex items-center gap-2.5">
-            <div className="h-8 w-8 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center">
-              <FileText className="h-4 w-4" />
-            </div>
-            <div>
-              <h3 className="text-sm font-bold text-slate-800">
-                Leave Records in Selected Period
-              </h3>
-              <p className="text-[11px] font-medium text-slate-400">
-                {format(activeRange.start, "dd MMM yyyy")} —{" "}
-                {format(activeRange.end, "dd MMM yyyy")} ({leaves.length}{" "}
-                {leaves.length === 1 ? "application" : "applications"})
-              </p>
-            </div>
-          </div>
-
-          {onLeaveClick && (
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={onLeaveClick}
-              className="rounded-xl text-xs font-bold gap-1.5 border-slate-200"
-            >
-              Open Leaves Tab
-              <ArrowUpRight className="h-3.5 w-3.5" />
-            </Button>
-          )}
-        </div>
-
-        {isLoading ? (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-            <Skeleton className="h-16 w-full rounded-xl" />
-            <Skeleton className="h-16 w-full rounded-xl" />
-          </div>
-        ) : leaves.length > 0 ? (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-            {leaves.map((leave) => (
-              <div
-                key={leave._id}
-                onClick={() => onLeaveClick?.()}
-                className="flex items-start justify-between gap-4 p-4 rounded-xl border border-slate-100 bg-slate-50/50 hover:bg-blue-50/30 hover:border-blue-100 transition-colors cursor-pointer"
-              >
-                <div className="space-y-1 min-w-0">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-sm font-bold text-slate-800">
-                      {leave.leaveType} Leave
-                    </span>
-                    <span
-                      className={cn(
-                        "text-[9px] font-black uppercase px-2 py-0.5 rounded-full border",
-                        leave.status === "Approved"
-                          ? "bg-emerald-50 text-emerald-600 border-emerald-200"
-                          : leave.status === "Rejected"
-                            ? "bg-rose-50 text-rose-600 border-rose-200"
-                            : "bg-amber-50 text-amber-600 border-amber-200"
-                      )}
-                    >
-                      {leave.status}
-                    </span>
-                    <span className="text-[9px] font-black uppercase px-2 py-0.5 rounded-full bg-slate-100 text-slate-500">
-                      {leave.isPaid ? "Paid" : "Unpaid"}
-                    </span>
-                  </div>
-                  <p className="text-xs font-semibold text-slate-500">
-                    {format(parseUtcDateToLocal(leave.fromDate), "dd MMM yyyy")}{" "}
-                    — {format(parseUtcDateToLocal(leave.toDate), "dd MMM yyyy")}{" "}
-                    · {leave.totalDays}{" "}
-                    {leave.totalDays === 1 ? "day" : "days"}
-                  </p>
-                  {leave.reason && (
-                    <p className="text-xs text-slate-400 italic truncate">
-                      &quot;{leave.reason}&quot;
-                    </p>
-                  )}
-                </div>
-              </div>
-            ))}
-          </div>
-        ) : (
-          <p className="text-xs font-medium text-slate-400 py-2">
-            No leave applications found for this period.
-          </p>
-        )}
       </div>
     </div>
   );

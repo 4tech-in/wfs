@@ -63,7 +63,7 @@ export default function EmployeeProfilePage() {
             {activeTab === "overview" && <OverviewTab employee={employee} />}
             {activeTab === "documents" && <DocumentsTab employee={employee} />}
             {activeTab === "i-card" && <DocumentsTab employee={employee} />}
-            {activeTab === "attendance" && <AttendanceTab employeeId={employeeId} onLeaveClick={() => setActiveTab("leaves")} />}
+            {activeTab === "attendance" && <AttendanceTab employeeId={employeeId} joiningDate={employee.doj} onLeaveClick={() => setActiveTab("leaves")} />}
             {activeTab === "leaves" && <LeavesTab employeeId={employeeId} />}
             {activeTab === "assets" && <AssetsTab employee={employee} />}
             
